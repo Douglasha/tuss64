@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1212" height="584" viewBox="0 0 1212 584" role="img" aria-labelledby="title desc">
+  <title id="title">Tela principal do sistema Pesquisa TUSS 64</title>
+  <desc id="desc">Interface de busca com filtros, lista acumulada de resultados e botao para exportar CSV.</desc>
+  <defs>
+    <style>
+      .bg { fill: #f4f6fa; }
+      .panel { fill: #ffffff; stroke: #d5dee9; }
+      .muted-panel { fill: #e9eef5; stroke: #cfd9e6; }
+      .primary { fill: #345fdf; }
+      .line { stroke: #d5dee9; stroke-width: 1; }
+      .text { fill: #00152e; font-family: "Segoe UI", Arial, sans-serif; }
+      .muted { fill: #49617d; font-family: "Segoe UI", Arial, sans-serif; }
+      .small { font-size: 12px; }
+      .base { font-size: 14px; }
+      .bold { font-weight: 700; }
+      .code { fill: #00917c; font-family: Consolas, "Courier New", monospace; font-weight: 700; }
+      .highlight { fill: #fff38b; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="1212" height="584"/>
+
+  <rect x="0" y="0" width="1212" height="93" fill="#ffffff"/>
+  <line class="line" x1="0" y1="93" x2="1212" y2="93"/>
+  <text class="text bold" x="18" y="33" font-size="22">Pesquisa TUSS 64</text>
+  <text class="muted small" x="19" y="54">Busca local nos arquivos Tab_18, Tab_19,</text>
+  <text class="muted small" x="19" y="71">Tab_20 e Tab_22</text>
+  <rect class="muted-panel" x="284" y="24" width="914" height="38" rx="6"/>
+  <text class="text bold" x="716" y="49" font-size="15">Limpar</text>
+
+  <rect class="panel" x="18" y="117" width="1180" height="217" rx="7"/>
+
+  <text class="muted small" x="35" y="146">Código ou texto</text>
+  <rect class="panel" x="35" y="155" width="620" height="41" rx="7"/>
+  <text class="text base" x="47" y="182">100522327</text>
+
+  <text class="muted small" x="667" y="146">Tabela</text>
+  <rect class="panel" x="667" y="155" width="149" height="41" rx="7"/>
+  <text class="text base" x="681" y="182">Todas</text>
+  <text class="text bold" x="803" y="181" font-size="15">⌄</text>
+
+  <text class="muted small" x="829" y="146">Forma de envio</text>
+  <rect class="panel" x="829" y="155" width="190" height="41" rx="7"/>
+  <text class="text base" x="843" y="182">Todas</text>
+  <text class="text bold" x="1006" y="181" font-size="15">⌄</text>
+
+  <rect x="1031" y="163" width="15" height="15" rx="2" fill="#ffffff" stroke="#7f8b99"/>
+  <text class="text bold base" x="1055" y="177">Código exato</text>
+
+  <line class="line" x1="35" y1="211" x2="1181" y2="211"/>
+
+  <g transform="translate(35 227)">
+    <rect class="panel" x="0" y="0" width="80" height="31" rx="15"/>
+    <rect x="11" y="9" width="14" height="14" rx="3" fill="#16b979"/>
+    <path d="M14 16l3 3 6-8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="text small bold" x="33" y="20">Tab_18</text>
+
+    <rect class="panel" x="91" y="0" width="91" height="31" rx="15"/>
+    <rect x="102" y="9" width="14" height="14" rx="3" fill="#16b979"/>
+    <path d="M105 16l3 3 6-8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="text small bold" x="124" y="20">Tab_19_1</text>
+
+    <rect class="panel" x="195" y="0" width="91" height="31" rx="15"/>
+    <rect x="206" y="9" width="14" height="14" rx="3" fill="#16b979"/>
+    <path d="M209 16l3 3 6-8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="text small bold" x="228" y="20">Tab_19_2</text>
+
+    <rect class="panel" x="298" y="0" width="80" height="31" rx="15"/>
+    <rect x="309" y="9" width="14" height="14" rx="3" fill="#16b979"/>
+    <path d="M312 16l3 3 6-8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="text small bold" x="331" y="20">Tab_20</text>
+
+    <rect class="panel" x="390" y="0" width="76" height="31" rx="15"/>
+    <rect x="401" y="9" width="14" height="14" rx="3" fill="#16b979"/>
+    <path d="M404 16l3 3 6-8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="text small bold" x="423" y="20">Tab_22</text>
+  </g>
+
+  <rect class="primary" x="35" y="278" width="567" height="40" rx="6"/>
+  <text fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-weight="700" font-size="14" x="284" y="304">Pesquisar</text>
+  <rect class="muted-panel" x="612" y="278" width="569" height="40" rx="6"/>
+  <text class="text bold base" x="848" y="304">Exportar CSV</text>
+
+  <text class="text bold base" x="18" y="368">1</text>
+  <text class="muted base" x="29" y="368">resultado(s) nesta pesquisa.</text>
+  <text class="text bold base" x="194" y="368">0</text>
+  <text class="muted base" x="206" y="368">novo(s) adicionado(s).</text>
+  <text class="text bold base" x="354" y="368">3</text>
+  <text class="muted base" x="366" y="368">acumulado(s) na lista.</text>
+  <text class="muted base" x="1169" y="368">8 ms</text>
+
+  <rect class="panel" x="18" y="382" width="1180" height="144" rx="7"/>
+  <line class="line" x1="18" y1="418" x2="1198" y2="418"/>
+  <line class="line" x1="18" y1="454" x2="1198" y2="454"/>
+  <line class="line" x1="18" y1="490" x2="1198" y2="490"/>
+
+  <text class="text bold small" x="29" y="405">Arquivo</text>
+  <text class="text bold small" x="172" y="405">Tabela</text>
+  <text class="text bold small" x="262" y="405">Código TUSS</text>
+  <text class="text bold small" x="411" y="405">Forma</text>
+  <text class="text bold small" x="559" y="405">Grupo</text>
+  <text class="text bold small" x="647" y="405">Descrição</text>
+  <text class="text bold small" x="858" y="405">Início</text>
+  <text class="text bold small" x="997" y="405">Fim</text>
+  <text class="text bold small" x="1062" y="405">Implantação</text>
+
+  <text class="text small" x="29" y="441">Tab_20.txt</text>
+  <text class="text small" x="172" y="441">20</text>
+  <text class="code small" x="262" y="441">90491360</text>
+  <text class="text small" x="411" y="441">Consolidado</text>
+  <text class="text small" x="559" y="441">030</text>
+  <text class="text small" x="647" y="441">MEDICAMENTOS</text>
+  <text class="text small" x="858" y="441">01/01/2021</text>
+  <text class="text small" x="1062" y="441">31/03/2021</text>
+
+  <text class="text small" x="29" y="477">Tab_19_1.txt</text>
+  <text class="text small" x="172" y="477">19</text>
+  <text class="code small" x="262" y="477">77852982</text>
+  <text class="text small" x="411" y="477">Consolidado</text>
+  <text class="text small" x="559" y="477">029</text>
+  <text class="text small" x="647" y="477">MATERIAIS E OPME</text>
+  <text class="text small" x="858" y="477">01/06/2019</text>
+  <text class="text small" x="1062" y="477">29/02/2020</text>
+
+  <text class="text small" x="29" y="513">Tab_19_2.txt</text>
+  <text class="text small" x="172" y="513">19</text>
+  <rect class="highlight" x="262" y="501" width="66" height="13" rx="1"/>
+  <text class="code small" x="262" y="513">100522327</text>
+  <text class="text small" x="411" y="513">Consolidado</text>
+  <text class="text small" x="559" y="513">029</text>
+  <text class="text small" x="647" y="513">MATERIAIS E OPME</text>
+  <text class="text small" x="858" y="513">01/03/2021</text>
+  <text class="text small" x="1062" y="513">31/05/2021</text>
+</svg>

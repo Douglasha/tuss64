@@ -18,6 +18,12 @@ O sistema foi validado com Python `3.13.9`.
 
 ## 3. Subir o servico
 
+Modo mais simples, usando o script pronto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
 Para deixar o servidor aberto no terminal:
 
 ```powershell
@@ -58,6 +64,12 @@ Se os comandos retornarem `StatusCode 200`, o servico esta de pe.
 
 ## 6. Parar o servico
 
+Modo mais simples, usando o script pronto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\stop.ps1
+```
+
 Se voce iniciou em segundo plano e sabe o `Id` do processo:
 
 ```powershell
@@ -76,6 +88,13 @@ Depois pare o processo correto:
 
 ```powershell
 Stop-Process -Id NUMERO_DO_PROCESSO
+```
+
+## 7. Reiniciar o servico
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\stop.ps1
+powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
 ## Observacoes

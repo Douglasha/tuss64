@@ -1,0 +1,13 @@
+# Dados locais grandes/sensiveis
+*.txt
+*.db
+*.db.part*
+
+# Artefatos Python
+__pycache__/
+*.py[cod]
+
+# Arquivos locais do servico
+server.log
+server.err.log
+server.pid

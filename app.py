@@ -600,6 +600,7 @@ INDEX_HTML = r"""<!doctype html>
     const clearBtn = document.querySelector("#clearBtn");
     const csvBtn = document.querySelector("#csvBtn");
     let lastRows = [];
+    const resultColumns = ["_arquivo", "Terminologia", "Código TUSS", "Forma de envio", "Código do grupo", "Descrição do grupo", "Data de início de vigência", "Data de fim de vigência", "Data de fim de implantação"];
 
     function escapeHtml(value) {
       return String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -641,12 +642,33 @@ INDEX_HTML = r"""<!doctype html>
       return new URLSearchParams(new FormData(form));
     }
 
+    function rowKey(row) {
+      return resultColumns.map(column => String(row[column] ?? "")).join("\\u001f");
+    }
+
+    function appendRows(rows) {
+      const existing = new Set(lastRows.map(rowKey));
+      let added = 0;
+
+      rows.forEach(row => {
+        const key = rowKey(row);
+        if (existing.has(key)) return;
+
+        existing.add(key);
+        lastRows.push(row);
+        added += 1;
+      });
+
+      return added;
+    }
+
     function renderRows(payload) {
-      lastRows = payload.results;
       const q = payload.query || "";
-      const shown = payload.results.length;
-      summary.innerHTML = `<strong>${payload.count}</strong> resultado(s) encontrado(s)` +
-        (payload.limited ? `, mostrando os primeiros ${payload.maxResults}.` : ".");
+      const added = appendRows(payload.results);
+      const shown = lastRows.length;
+      summary.innerHTML = `<strong>${payload.count}</strong> resultado(s) nesta pesquisa` +
+        (payload.limited ? `, recebidos os primeiros ${payload.maxResults}` : "") +
+        `. <strong>${added}</strong> novo(s) adicionado(s). <strong>${shown}</strong> acumulado(s) na lista.`;
 
       if (!shown) {
         results.className = "empty";
@@ -672,7 +694,7 @@ INDEX_HTML = r"""<!doctype html>
               </tr>
             </thead>
             <tbody>
-              ${payload.results.map(row => `
+              ${lastRows.map(row => `
                 <tr>
                   <td>${escapeHtml(row._arquivo)}</td>
                   <td>${escapeHtml(row.Terminologia)}</td>
@@ -694,8 +716,10 @@ INDEX_HTML = r"""<!doctype html>
       const start = performance.now();
       summary.textContent = "Pesquisando...";
       timing.textContent = "";
-      results.className = "empty";
-      results.textContent = "Lendo os arquivos locais.";
+      if (!lastRows.length) {
+        results.className = "empty";
+        results.textContent = "Lendo os arquivos locais.";
+      }
 
       const response = await fetch(`/api/search?${paramsFromForm().toString()}`);
       if (!response.ok) throw new Error("Falha ao pesquisar");
@@ -707,9 +731,11 @@ INDEX_HTML = r"""<!doctype html>
     form.addEventListener("submit", event => {
       event.preventDefault();
       search().catch(error => {
-        summary.textContent = error.message;
-        results.className = "empty";
-        results.textContent = "Não foi possível concluir a pesquisa.";
+        summary.textContent = lastRows.length ? `${error.message}. Resultados anteriores mantidos.` : error.message;
+        if (!lastRows.length) {
+          results.className = "empty";
+          results.textContent = "Não foi possível concluir a pesquisa.";
+        }
       });
     });
 
@@ -726,10 +752,9 @@ INDEX_HTML = r"""<!doctype html>
 
     csvBtn.addEventListener("click", () => {
       if (!lastRows.length) return;
-      const columns = ["_arquivo", "Terminologia", "Código TUSS", "Forma de envio", "Código do grupo", "Descrição do grupo", "Data de início de vigência", "Data de fim de vigência", "Data de fim de implantação"];
       const csv = [
-        columns.join(";"),
-        ...lastRows.map(row => columns.map(column => {
+        resultColumns.join(";"),
+        ...lastRows.map(row => resultColumns.map(column => {
           const value = String(row[column] ?? "").replace(/"/g, '""');
           return /[";\n\r]/.test(value) ? `"${value}"` : value;
         }).join(";"))

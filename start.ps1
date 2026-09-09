@@ -6,6 +6,10 @@ $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppPath = Join-Path $Root "app.py"
+$PythonPath = Join-Path $Root ".venv\Scripts\python.exe"
+if (-not (Test-Path $PythonPath)) {
+    $PythonPath = "python"
+}
 $PidPath = Join-Path $Root "server.pid"
 $Url = "http://127.0.0.1:$Port"
 
@@ -50,7 +54,7 @@ if ($listenerIds.Count -gt 0) {
 }
 
 Write-Host "Iniciando servico..."
-$process = Start-Process -FilePath "python" `
+$process = Start-Process -FilePath $PythonPath `
     -ArgumentList @("-u", "app.py") `
     -WorkingDirectory $Root `
     -WindowStyle Hidden `

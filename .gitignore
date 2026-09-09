@@ -4,6 +4,7 @@
 *.db.part*
 
 # Artefatos Python
+.venv/
 __pycache__/
 *.py[cod]
 

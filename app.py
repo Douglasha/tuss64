@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import unicodedata
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -184,7 +185,7 @@ def rebuild_index(connection: sqlite3.Connection):
 
 
 def ensure_index():
-    with connect_db() as connection:
+    with closing(connect_db()) as connection:
         if not index_is_current(connection):
             rebuild_index(connection)
 
@@ -246,7 +247,7 @@ def search_rows(params: dict[str, list[str]]) -> dict:
     where_sql = " where " + " and ".join(where) if where else ""
     from_sql = "rows join rows_fts on rows_fts.rowid = rows.id" if join_fts else "rows"
 
-    with connect_db() as connection:
+    with closing(connect_db()) as connection:
         total_matches = connection.execute(
             f"select count(*) as count from {from_sql}{where_sql}",
             values,
@@ -268,6 +269,32 @@ def search_rows(params: dict[str, list[str]]) -> dict:
         "limited": total_matches > MAX_RESULTS,
         "maxResults": MAX_RESULTS,
         "results": results,
+    }
+
+
+def search_batch(text: str) -> dict:
+    codes = list(dict.fromkeys(re.findall(r"(?<!\w)[0-9]{8,10}(?!\w)", text)))
+    if not codes:
+        raise ValueError("Nenhum código encontrado. Cole um texto com códigos de 8 a 10 dígitos.")
+    if len(codes) > 5000:
+        raise ValueError("Pesquise no máximo 5.000 códigos únicos por vez.")
+    ensure_index()
+    by_code = {code: [] for code in codes}
+    with closing(connect_db()) as connection:
+        for offset in range(0, len(codes), 500):
+            batch = codes[offset:offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            for row in connection.execute(
+                f"select * from rows where code in ({placeholders}) order by table_no, id",
+                batch,
+            ):
+                by_code[row["code"]].append(db_row_to_result(row))
+    results = [row for code in codes for row in by_code[code]]
+    missing = [code for code in codes if not by_code[code]]
+    return {
+        "query": "", "codes": codes, "missing": missing,
+        "foundCodes": len(codes) - len(missing),
+        "count": len(results), "limited": False, "results": results,
     }
 
 
@@ -376,19 +403,19 @@ INDEX_HTML = r"""<!doctype html>
       font-weight: 600;
       margin-bottom: 6px;
     }
-    input, select, button {
+    input, select, button, textarea {
       width: 100%;
       min-height: 40px;
       border-radius: 7px;
       font: inherit;
     }
-    input, select {
+    input, select, textarea {
       border: 1px solid var(--line);
       padding: 8px 10px;
       background: #fff;
       color: var(--ink);
     }
-    input:focus, select:focus {
+    input:focus, select:focus, textarea:focus {
       border-color: var(--accent);
       outline: 3px solid rgba(37, 99, 235, .15);
     }
@@ -447,6 +474,12 @@ INDEX_HTML = r"""<!doctype html>
       cursor: pointer;
     }
     button:hover { background: var(--accent-dark); }
+    button:disabled { opacity: .6; cursor: wait; }
+    .batch-panel { margin-top: 16px; }
+    .batch-panel h2 { margin: 0 0 10px; font-size: 18px; }
+    textarea { resize: vertical; min-height: 120px; }
+    .batch-info { margin-top: 12px; overflow-wrap: anywhere; }
+    .batch-info summary { cursor: pointer; margin-top: 8px; }
     button.secondary {
       background: #eef2f7;
       color: var(--ink);
@@ -495,6 +528,9 @@ INDEX_HTML = r"""<!doctype html>
       font-size: 12px;
     }
     tr:hover td { background: #f8fbff; }
+    .sort-button { background: transparent; color: inherit; font: inherit; font-weight: 700; text-align: left; padding: 0; min-height: 28px; white-space: nowrap; }
+    .sort-button:hover { background: var(--soft); }
+    .sort-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .code {
       font-family: Consolas, "Courier New", monospace;
       font-weight: 700;
@@ -584,7 +620,16 @@ INDEX_HTML = r"""<!doctype html>
       </div>
     </form>
 
-    <div class="status">
+    <form class="search-panel batch-panel" id="batchForm">
+      <h2>Pesquisa em lote</h2>
+      <label for="batchText">Cole o texto com os códigos</label>
+      <textarea id="batchText" maxlength="1000000" placeholder="Ex.: Existem procedimentos sem forma de envio: 1903205037, 75678420, 60036656" aria-describedby="batchHelp"></textarea>
+      <p class="subtitle" id="batchHelp">Extraímos números de 8 a 10 dígitos, ignoramos o restante do texto e removemos repetições. Busca exata em todas as tabelas, sem aplicar os filtros acima. Até 5.000 códigos únicos.</p>
+      <div class="actions"><button type="submit">Extrair e pesquisar códigos</button></div>
+      <div id="batchInfo" class="batch-info" aria-live="polite"></div>
+    </form>
+
+    <div class="status" role="status">
       <div id="summary">Digite uma busca e pressione Pesquisar.</div>
       <div id="timing"></div>
     </div>
@@ -599,8 +644,36 @@ INDEX_HTML = r"""<!doctype html>
     const timing = document.querySelector("#timing");
     const clearBtn = document.querySelector("#clearBtn");
     const csvBtn = document.querySelector("#csvBtn");
+    const batchForm = document.querySelector("#batchForm");
+    const batchInfo = document.querySelector("#batchInfo");
+    let busy = false;
+
+    function setBusy(value) {
+      busy = value;
+      document.querySelectorAll('button[type="submit"], #clearBtn').forEach(button => button.disabled = value);
+    }
     let lastRows = [];
+    let sortColumn = null;
+    let sortDirection = 1;
+    let lastQuery = "";
+    const collator = new Intl.Collator("pt-BR", {numeric: true, sensitivity: "base"});
     const resultColumns = ["_arquivo", "Terminologia", "Código TUSS", "Forma de envio", "Código do grupo", "Descrição do grupo", "Data de início de vigência", "Data de fim de vigência", "Data de fim de implantação"];
+    const columnLabels = ["Arquivo", "Tabela", "Código TUSS", "Forma", "Grupo", "Descrição", "Início", "Fim", "Implantação"];
+
+    function sortRows() {
+      if (sortColumn === null) return;
+      const column = resultColumns[sortColumn];
+      function sortValue(row) {
+        const value = String(row[column] ?? "").trim();
+        const date = sortColumn >= 6 && value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        return date ? `${date[3]}${date[2]}${date[1]}` : value;
+      }
+      lastRows.sort((a, b) => {
+        const left = sortValue(a), right = sortValue(b);
+        if (!left || !right) return left ? -1 : right ? 1 : 0;
+        return sortDirection * collator.compare(left, right);
+      });
+    }
 
     function escapeHtml(value) {
       return String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -663,7 +736,7 @@ INDEX_HTML = r"""<!doctype html>
     }
 
     function renderRows(payload) {
-      const q = payload.query || "";
+      lastQuery = payload.query || "";
       const added = appendRows(payload.results);
       const shown = lastRows.length;
       summary.innerHTML = `<strong>${payload.count}</strong> resultado(s) nesta pesquisa` +
@@ -676,21 +749,19 @@ INDEX_HTML = r"""<!doctype html>
         return;
       }
 
+      renderTable();
+    }
+
+    function renderTable() {
+      sortRows();
+      const q = lastQuery;
       results.className = "table-shell";
       results.innerHTML = `
         <div class="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>Arquivo</th>
-                <th>Tabela</th>
-                <th>Código TUSS</th>
-                <th>Forma</th>
-                <th>Grupo</th>
-                <th>Descrição</th>
-                <th>Início</th>
-                <th>Fim</th>
-                <th>Implantação</th>
+                ${columnLabels.map((label, index) => `<th scope="col" aria-sort="${sortColumn === index ? (sortDirection === 1 ? "ascending" : "descending") : "none"}"><button type="button" class="sort-button" data-sort="${index}" title="Ordenar por ${label}">${label} <span aria-hidden="true">${sortColumn === index ? (sortDirection === 1 ? "▲" : "▼") : "↕"}</span></button></th>`).join("")}
               </tr>
             </thead>
             <tbody>
@@ -712,6 +783,20 @@ INDEX_HTML = r"""<!doctype html>
         </div>`;
     }
 
+    results.addEventListener("click", event => {
+      const button = event.target.closest("button[data-sort]");
+      if (!button) return;
+      const column = Number(button.dataset.sort);
+      sortDirection = sortColumn === column ? -sortDirection : 1;
+      sortColumn = column;
+      const scroll = results.querySelector(".table-scroll");
+      const left = scroll.scrollLeft, top = scroll.scrollTop;
+      renderTable();
+      results.querySelector(`[data-sort="${column}"]`).focus({preventScroll: true});
+      results.querySelector(".table-scroll").scrollLeft = left;
+      results.querySelector(".table-scroll").scrollTop = top;
+    });
+
     async function search() {
       const start = performance.now();
       summary.textContent = "Pesquisando...";
@@ -730,19 +815,54 @@ INDEX_HTML = r"""<!doctype html>
 
     form.addEventListener("submit", event => {
       event.preventDefault();
+      if (busy) return;
+      setBusy(true);
       search().catch(error => {
         summary.textContent = lastRows.length ? `${error.message}. Resultados anteriores mantidos.` : error.message;
         if (!lastRows.length) {
           results.className = "empty";
           results.textContent = "Não foi possível concluir a pesquisa.";
         }
-      });
+      }).finally(() => setBusy(false));
+    });
+
+    batchForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (busy) return;
+      setBusy(true);
+      const start = performance.now();
+      batchInfo.textContent = "Extraindo e pesquisando códigos...";
+      timing.textContent = "";
+      try {
+        const response = await fetch("/api/batch", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({text: document.querySelector("#batchText").value})
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Falha ao pesquisar códigos.");
+        renderRows(payload);
+        batchInfo.innerHTML = `<strong>${payload.codes.length}</strong> código(s) único(s) · ` +
+          `<strong>${payload.foundCodes}</strong> encontrado(s) · <strong>${payload.missing.length}</strong> não encontrado(s).` +
+          `<details><summary>Ver códigos extraídos</summary><p>${escapeHtml(payload.codes.join(", "))}</p></details>` +
+          (payload.missing.length ? `<details open><summary>Códigos não encontrados na base local</summary><p>${escapeHtml(payload.missing.join(", "))}</p></details>` : "");
+        timing.textContent = `${Math.round(performance.now() - start)} ms`;
+      } catch (error) {
+        batchInfo.textContent = error.message;
+      } finally {
+        setBusy(false);
+      }
     });
 
     clearBtn.addEventListener("click", () => {
       form.reset();
+      batchForm.reset();
+      batchInfo.textContent = "";
       document.querySelectorAll("input[name=file]").forEach(item => item.checked = true);
       lastRows = [];
+      sortColumn = null;
+      sortDirection = 1;
+      lastQuery = "";
       summary.textContent = "Digite uma busca e pressione Pesquisar.";
       timing.textContent = "";
       results.className = "empty";
@@ -775,6 +895,25 @@ INDEX_HTML = r"""<!doctype html>
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/batch":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4_000_000:
+                raise ValueError("Texto vazio ou muito grande. Cole até 1 milhão de caracteres.")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+                raise ValueError("Envie um texto para extrair os códigos.")
+            if len(payload["text"]) > 1_000_000:
+                raise ValueError("Cole até 1 milhão de caracteres.")
+            result = search_batch(payload["text"])
+        except (ValueError, UnicodeError) as error:
+            self.send_json({"error": str(error)}, status=400)
+            return
+        self.send_json(result)
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/":
@@ -799,9 +938,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_json(self, payload: dict):
+    def send_json(self, payload: dict, status: int = 200):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

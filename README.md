@@ -6,6 +6,9 @@ Sistema local para pesquisar códigos e descrições da TUSS 64 nos arquivos `Ta
 
 ## Funcionalidades
 
+- Pesquisa em lote: cole o texto no campo **Pesquisa em lote** e clique em **Extrair e pesquisar códigos**. O sistema extrai números de 8 a 10 dígitos, remove repetições e consulta os códigos exatos em todas as tabelas, sem os filtros da pesquisa individual.
+- Resumo dos códigos encontrados e lista dos não encontrados na base local. Até 5.000 códigos únicos por lote; os resultados são adicionados à lista acumulada e podem ser exportados em CSV.
+
 - Busca por código ou texto.
 - Filtro por tabela e forma de envio.
 - Opção de busca por código exato.

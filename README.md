@@ -2,21 +2,36 @@
 
 Sistema local para pesquisar códigos e descrições da TUSS 64 nos arquivos `Tab_18`, `Tab_19`, `Tab_20` e `Tab_22`.
 
-![Tela principal do Pesquisa TUSS 64](docs/tela-principal.svg)
-
 ## Funcionalidades
 
-- Pesquisa em lote: cole o texto no campo **Pesquisa em lote** e clique em **Extrair e pesquisar códigos**. O sistema extrai números de 8 a 10 dígitos, remove repetições e consulta os códigos exatos em todas as tabelas, sem os filtros da pesquisa individual.
-- Resumo dos códigos encontrados e lista dos não encontrados na base local. Até 5.000 códigos únicos por lote; os resultados são adicionados à lista acumulada e podem ser exportados em CSV.
+### 1. Pesquisa Individual & Filtros
+- Busca rápida por código ou descrição com destaque nos termos encontrados.
+- Filtro por tabela (18, 19, 20 e 22), forma de envio (*Consolidado* ou *Individualizado*) e opção de código exato.
+- Seleção de arquivos ativos e ordenação interativa por qualquer coluna.
+- Exportação dos resultados encontrados diretamente em formato CSV.
 
-- Busca por código ou texto.
-- Filtro por tabela e forma de envio.
-- Opção de busca por código exato.
-- Lista acumulada de resultados: novas pesquisas mantêm os itens anteriores.
-- Botão **Limpar** para zerar filtros e resultados.
-- Exportação da lista acumulada para CSV.
-- Índice local em SQLite com FTS5 para buscas instantâneas.
-- **Gerenciador e Atualização de Tabelas**: Atualize qualquer tabela (18, 19, 20 ou 22) diretamente pela interface web com drag-and-drop de arquivos `.txt` ou via pasta `data/inbox/`, sem precisar colar arquivos na raiz do projeto. Atualizações granulares preservam as demais tabelas intactas.
+![Pesquisa Individual e Filtros](docs/pesquisa-simples.png)
+
+### 2. Pesquisa em Lote por Texto
+- Cole qualquer texto, laudo ou relatório contendo códigos TUSS.
+- O sistema extrai automaticamente números de 8 a 10 dígitos, ignora caracteres intermediários e remove duplicatas (até 5.000 códigos por consulta).
+- Consulta exata em todas as tabelas da base local.
+- **Tratamento de Códigos Não Encontrados**:
+  - Resumo com tags/chips delimitadas, sem estourar a tela.
+  - Sub-abas de resultados: **`[ 🟢 Códigos Encontrados ]`** e **`[ 🔴 Códigos Não Encontrados ]`**.
+  - **Grid dedicado para Não Encontrados** com identificação da extensão do código, botão para copiar lista e ação rápida **`🔍 Buscar aproximado`** para checar variações na pesquisa individual.
+  - Exportação dedicada de códigos não encontrados em CSV (`codigos_nao_encontrados.csv`).
+
+![Pesquisa em Lote e Grid de Não Encontrados](docs/pesquisa-lote.png)
+
+### 3. Gerenciador e Atualização de Tabelas
+- Atualize qualquer tabela (18, 19, 20 ou 22) de forma modular diretamente pela tela do sistema (botão **⚙ Gerenciar Tabelas**).
+- Suporte nativo a arquivos de texto (`.txt`) e planilhas Excel (`.xlsx`) fornecidas pela ANS.
+- Reconhecimento automático da tabela pelo cabeçalho, drag-and-drop na dropzone e barra de progresso em tempo real.
+- Suporte opcional para ler arquivos copiados na pasta `data/inbox/`.
+- Atualizações atômicas e granulares: atualize apenas as tabelas alteradas sem precisar mexer nas demais, com limpeza automática dos arquivos temporários.
+
+![Gerenciador de Tabelas TUSS](docs/gerenciador-tabelas.png)
 
 ## Requisitos
 

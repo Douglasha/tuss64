@@ -15,21 +15,22 @@ Sistema local para pesquisar códigos e descrições da TUSS 64 nos arquivos `Ta
 - Lista acumulada de resultados: novas pesquisas mantêm os itens anteriores.
 - Botão **Limpar** para zerar filtros e resultados.
 - Exportação da lista acumulada para CSV.
-- Índice local em SQLite para acelerar as consultas.
+- Índice local em SQLite com FTS5 para buscas instantâneas.
+- **Gerenciador e Atualização de Tabelas**: Atualize qualquer tabela (18, 19, 20 ou 22) diretamente pela interface web com drag-and-drop de arquivos `.txt` ou via pasta `data/inbox/`, sem precisar colar arquivos na raiz do projeto. Atualizações granulares preservam as demais tabelas intactas.
 
 ## Requisitos
 
 - Python 3 instalado.
 - PowerShell no Windows.
 
-O sistema foi validado com Python `3.13.9`.
+O sistema foi validado com Python `3.13`.
 
 ## Como rodar
 
 Entre na pasta do projeto:
 
 ```powershell
-cd C:\Users\douglasamaral\Documents\tuss64
+cd C:\Users\damaral\Documents\tuss64
 ```
 
 Suba o serviço:
@@ -57,14 +58,24 @@ powershell -ExecutionPolicy Bypass -File .\stop.ps1
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
+## Atualização das Tabelas
+
+Para atualizar as tabelas de tempos em tempos:
+1. Abra o sistema no navegador: `http://127.0.0.1:8000`.
+2. Clique no botão **⚙ Gerenciar Tabelas** no topo da tela.
+3. Arraste ou selecione os arquivos (`.txt` ou planilhas `.xlsx`) fornecidos pela ANS (ex: somente `Tab_18.xlsx`, `Tab_18.txt`, ou vários juntos). O sistema identifica automaticamente a tabela correspondente.
+4. Clique em **Iniciar Atualização**. A base é atualizada e os arquivos temporários são limpos automaticamente após o término.
+
 ## Arquivos principais
 
-- `app.py`: aplicação web e API de busca.
+- `app.py`: aplicação web, API de busca e rotas de administração.
+- `updater.py`: motor de ingestão, validação de arquivos, indexação e atualização transacional.
 - `start.ps1`: inicia o serviço local na porta `8000`.
 - `stop.ps1`: para o serviço local.
-- `COMO_RODAR.md`: guia operacional com comandos detalhados.
-- `tuss64_index.db`: banco local gerado a partir dos arquivos `.txt`.
+- `COMO_RODAR.md`: guia operacional detalhado.
+- `data/tuss64.db`: banco SQLite de alta performance com índices e FTS5.
+- `data/inbox/`: pasta opcional para depósito de novos arquivos para carga local.
 
 ## Dados locais
 
-Os arquivos `.txt`, `.db`, logs e cache Python são ignorados pelo Git. Eles devem permanecer apenas no ambiente local.
+Os arquivos `.txt`, `.db`, logs e cache Python são ignorados pelo Git. Eles permanecem apenas no ambiente local.

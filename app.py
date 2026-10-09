@@ -2250,9 +2250,9 @@ class AppServer(ThreadingHTTPServer):
 
 def main():
     ensure_index()
-    server = AppServer(("127.0.0.1", 8000), Handler)
+    server = AppServer(("127.0.0.1", 8001), Handler)
     print("Pesquisa TUSS 64")
-    print("Acesse: http://127.0.0.1:8000")
+    print("Acesse: http://127.0.0.1:8001")
     print("Pressione Ctrl+C para encerrar.")
     try:
         server.serve_forever()

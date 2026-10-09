@@ -1,6 +1,6 @@
 # Como colocar o serviço de pé
 
-Este projeto roda com Python puro, sem instalar dependências externas. O arquivo principal é o `app.py`, que sobe um servidor local na porta `8000`.
+Este projeto roda com Python puro, sem instalar dependências externas. O arquivo principal é o `app.py`, que sobe um servidor local na porta `8001`.
 
 ## 1. Abrir o PowerShell na pasta do projeto
 
@@ -49,7 +49,7 @@ python app.py
 Depois acesse no navegador:
 
 ```text
-http://127.0.0.1:8000
+http://127.0.0.1:8001
 ```
 
 ## 4. Subir em segundo plano
@@ -67,13 +67,13 @@ O PowerShell vai mostrar o `Id` do processo. Guarde esse número para parar o se
 Teste a página principal:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:8000 -TimeoutSec 5
+Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:8001 -TimeoutSec 5
 ```
 
 Teste a API de busca:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/api/search?q=60000015&exact=1' -TimeoutSec 5
+Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8001/api/search?q=60000015&exact=1' -TimeoutSec 5
 ```
 
 Se os comandos retornarem `StatusCode 200`, o serviço está de pé.
@@ -113,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 ## 8. Atualização das Tabelas
 
-1. Acesse o sistema pelo navegador: `http://127.0.0.1:8000`.
+1. Acesse o sistema pelo navegador: `http://127.0.0.1:8001`.
 2. Clique no botão **⚙ Gerenciar Tabelas** no canto superior direito.
 3. Arraste ou selecione os arquivos (`.txt` ou planilhas `.xlsx`) baixados da ANS (pode ser apenas uma tabela, como `Tab_18.xlsx`, ou várias juntas).
 4. O sistema valida automaticamente o cabeçalho e identifica a tabela correspondente.
@@ -123,5 +123,5 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 - A base de dados ativa fica em `data/tuss64.db`.
 - Atualizações granulares preservam as tabelas que não foram enviadas.
-- A porta usada pelo sistema é `8000`.
-- O endereço do sistema é sempre local: `http://127.0.0.1:8000`.
+- A porta usada pelo sistema é `8001`.
+- O endereço do sistema é sempre local: `http://127.0.0.1:8001`.

@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 Acesse:
 
 ```text
-http://127.0.0.1:8000
+http://127.0.0.1:8001
 ```
 
 ## Como parar
@@ -76,7 +76,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 ## Atualização das Tabelas
 
 Para atualizar as tabelas de tempos em tempos:
-1. Abra o sistema no navegador: `http://127.0.0.1:8000`.
+1. Abra o sistema no navegador: `http://127.0.0.1:8001`.
 2. Clique no botão **⚙ Gerenciar Tabelas** no topo da tela.
 3. Arraste ou selecione os arquivos (`.txt` ou planilhas `.xlsx`) fornecidos pela ANS (ex: somente `Tab_18.xlsx`, `Tab_18.txt`, ou vários juntos). O sistema identifica automaticamente a tabela correspondente.
 4. Clique em **Iniciar Atualização**. A base é atualizada e os arquivos temporários são limpos automaticamente após o término.
@@ -85,7 +85,7 @@ Para atualizar as tabelas de tempos em tempos:
 
 - `app.py`: aplicação web, API de busca e rotas de administração.
 - `updater.py`: motor de ingestão, validação de arquivos, indexação e atualização transacional.
-- `start.ps1`: inicia o serviço local na porta `8000`.
+- `start.ps1`: inicia o serviço local na porta `8001`.
 - `stop.ps1`: para o serviço local.
 - `COMO_RODAR.md`: guia operacional detalhado.
 - `data/tuss64.db`: banco SQLite de alta performance com índices e FTS5.

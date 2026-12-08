@@ -1,0 +1,17 @@
+services:
+  tuss64:
+    build: .
+    container_name: tuss64
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8064}:8064"
+    environment:
+      TZ: America/Sao_Paulo
+      HOST: 0.0.0.0
+      PORT: 8064
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SESSION_HOURS: ${SESSION_HOURS:-12}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+    volumes:
+      - ./data:/app/data

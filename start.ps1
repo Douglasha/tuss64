@@ -1,15 +1,12 @@
 param(
-    [int]$Port = 8001
+    [int]$Port = 8064
 )
 
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$AppPath = Join-Path $Root "app.py"
-$PythonPath = Join-Path $Root ".venv\Scripts\python.exe"
-if (-not (Test-Path $PythonPath)) {
-    $PythonPath = "python"
-}
+$ServerPath = Join-Path $Root "src\server.js"
+$CssPath = Join-Path $Root "public\styles.css"
 $PidPath = Join-Path $Root "server.pid"
 $Url = "http://127.0.0.1:$Port"
 
@@ -34,8 +31,18 @@ function Get-PortListenerPids {
     $listenerIds | Sort-Object -Unique
 }
 
-if (-not (Test-Path $AppPath)) {
-    throw "app.py nao encontrado em $Root"
+if (-not (Test-Path $ServerPath)) {
+    throw "src\server.js nao encontrado em $Root"
+}
+
+if (-not (Test-Path $CssPath)) {
+    Write-Host "Compilando Tailwind CSS..."
+    Push-Location $Root
+    try {
+        npm run build:css
+    } finally {
+        Pop-Location
+    }
 }
 
 $listenerIds = @(Get-PortListenerPids)
@@ -45,17 +52,13 @@ if ($listenerIds.Count -gt 0) {
     Write-Host "Servico ja esta rodando."
     Write-Host "PID: $processId"
     Write-Host "URL: $Url"
-
-    if ($listenerIds.Count -gt 1) {
-        Write-Warning "Mais de um processo esta escutando na porta ${Port}: $($listenerIds -join ', '). Use .\stop.ps1 para limpar todos."
-    }
-
     exit 0
 }
 
-Write-Host "Iniciando servico..."
-$process = Start-Process -FilePath $PythonPath `
-    -ArgumentList @("-u", "app.py") `
+Write-Host "Iniciando servico Node.js na porta $Port..."
+$env:PORT = "$Port"
+$process = Start-Process -FilePath "node" `
+    -ArgumentList @("src/server.js") `
     -WorkingDirectory $Root `
     -WindowStyle Hidden `
     -PassThru
@@ -67,11 +70,11 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
 
     if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
-        throw "O processo encerrou antes de responder. Verifique o app.py."
+        throw "O processo encerrou antes de responder. Verifique src/server.js."
     }
 
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 2
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "$Url/api/health" -TimeoutSec 2
         if ($response.StatusCode -eq 200) {
             Write-Host "Servico iniciado com sucesso."
             Write-Host "PID: $($process.Id)"

@@ -1,9 +1,16 @@
+# Dependencias e build
+node_modules/
+public/styles.css
+
 # Dados locais grandes/sensiveis
 *.txt
 *.db
+*.db-wal
+*.db-shm
 *.db.part*
+.env
 
-# Artefatos Python
+# Artefatos Python legados
 .venv/
 __pycache__/
 *.py[cod]

@@ -1,127 +1,108 @@
-# Como colocar o serviço de pé
+# Guia de Implantação — Pesquisa TUSS 64 (Node.js + Tailwind + Docker)
 
-Este projeto roda com Python puro, sem instalar dependências externas. O arquivo principal é o `app.py`, que sobe um servidor local na porta `8001`.
+---
 
-## 1. Abrir o PowerShell na pasta do projeto
+## Parte 1 — Implantação no Servidor Interno (Docker)
+
+### 1. Clonar o projeto no servidor
+Conecte no servidor via SSH e clone o repositório:
+
+```bash
+git clone https://github.com/Douglasha/tuss64.git
+cd tuss64
+```
+
+### 2. Conferir porta livre no servidor
+Como as portas `8000` e `8001` já estão em uso no servidor, o padrão configurado agora é **`8064`**. Confirme se ela (ou outra porta de sua escolha) está livre:
+
+```bash
+ss -tulpn | grep :8064
+docker ps --format "table {{.Names}}\t{{.Ports}}"
+```
+
+### 3. Configurar variáveis de ambiente (`.env`)
+
+```bash
+cp .env.example .env
+nano .env
+```
+
+Preencha:
+- `APP_PORT`: porta livre escolhida (ex.: `8064`).
+- `ADMIN_USER`: login do administrador inicial (padrão: `admin`).
+- `ADMIN_PASSWORD`: senha inicial forte do administrador. *(Usada apenas na criação do primeiro usuário quando `data/users.db` ainda não existe; se ficar em branco, usa `admin123` e exibe aviso para troca imediata.)*
+- `SESSION_HOURS`: validade da sessão em horas (padrão: `12`).
+- `COOKIE_SECURE`: deixe `0` para HTTP na rede interna, ou `1` se publicar via HTTPS (Nginx/Traefik/Caddy).
+
+### 4. Migrar o banco atual (`tuss64.db`)
+O backend Node.js usa exatamente o mesmo formato de banco (`data/tuss64.db`). Para subir já com todos os registros carregados, copie o arquivo da sua máquina para a pasta `data/` no servidor:
+
+```powershell
+# Exemplo via PowerShell na sua máquina Windows:
+scp C:\Users\damaral\Documents\tuss64\data\tuss64.db usuario@IP_DO_SERVIDOR:/caminho/para/tuss64/data/tuss64.db
+```
+
+*(Opcional: se preferir subir vazio, basta pular este passo e carregar os arquivos `.xlsx`/`.txt` da ANS pela tela **⚙ Gerenciar Tabelas** após o login.)*
+
+### 5. Subir o container
+
+```bash
+docker compose up -d --build
+```
+
+Verifique saúde e logs:
+
+```bash
+docker compose ps
+curl http://127.0.0.1:8064/api/health
+```
+
+Resposta esperada: `{"status":"ok"}`.
+
+### 6. Criar os usuários da equipe
+1. Acesse `http://<IP-DO-SERVIDOR>:<APP_PORT>` no navegador.
+2. Entre com o usuário administrador configurado no `.env`.
+3. Clique em **👥 Usuários** no canto superior direito para cadastrar os usuários da organização.
+
+### Comandos úteis no servidor
+- **Ver logs:** `docker compose logs -f tuss64`
+- **Reiniciar:** `docker compose restart`
+- **Atualizar versão:** `git pull && docker compose up -d --build`
+- **Parar:** `docker compose down` *(os dados em `./data/` são preservados)*
+- **Backup:** copie a pasta `./data/` (`tuss64.db` e `users.db`).
+
+---
+
+## Parte 2 — Desligar da Máquina Local (Windows)
+
+Se o serviço antigo ainda estiver rodando na porta `8001` na sua máquina:
 
 ```powershell
 cd C:\Users\damaral\Documents\tuss64
+powershell -ExecutionPolicy Bypass -File .\stop.ps1 -Port 8001
 ```
 
-## 2. Conferir se o Python está disponível
+---
+
+## Parte 3 — Execução Local para Desenvolvimento (Node.js)
+
+Requisitos: Node.js `>= 22.13` (validado em Node 24/26).
 
 ```powershell
-python --version
+cd C:\Users\damaral\Documents\tuss64
+npm install
+npm run build:css
+npm start
 ```
 
-O sistema foi validado com Python `3.13`.
-
-### Ambiente virtual (opcional)
-
-Na pasta do projeto, crie o ambiente uma única vez:
-
-```powershell
-python -m venv .venv
-```
-
-O `start.ps1` usa automaticamente esse ambiente quando ele existe.
-Não é preciso ativar o ambiente nem instalar pacotes com pip.
-Para rodar diretamente no terminal:
-
-```powershell
-.\.venv\Scripts\python.exe app.py
-```
-
-## 3. Subir o serviço
-
-Modo mais simples, usando o script pronto:
+Ou usando o script em segundo plano:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-Para deixar o servidor aberto no terminal:
+Para executar os testes automatizados:
 
 ```powershell
-python app.py
+npm test
 ```
-
-Depois acesse no navegador:
-
-```text
-http://127.0.0.1:8001
-```
-
-## 4. Subir em segundo plano
-
-Se quiser iniciar sem prender o terminal:
-
-```powershell
-Start-Process -FilePath python -ArgumentList @('-u','app.py') -WorkingDirectory 'C:\Users\damaral\Documents\tuss64' -WindowStyle Hidden -PassThru
-```
-
-O PowerShell vai mostrar o `Id` do processo. Guarde esse número para parar o serviço depois.
-
-## 5. Verificar se está respondendo
-
-Teste a página principal:
-
-```powershell
-Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:8001 -TimeoutSec 5
-```
-
-Teste a API de busca:
-
-```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8001/api/search?q=60000015&exact=1' -TimeoutSec 5
-```
-
-Se os comandos retornarem `StatusCode 200`, o serviço está de pé.
-
-## 6. Parar o serviço
-
-Modo mais simples, usando o script pronto:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\stop.ps1
-```
-
-Se você iniciou em segundo plano e sabe o `Id` do processo:
-
-```powershell
-Stop-Process -Id NUMERO_DO_PROCESSO
-```
-
-Se não souber o `Id`, liste os processos Python:
-
-```powershell
-Get-Process python -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,StartTime,Path
-```
-
-Depois pare o processo correto:
-
-```powershell
-Stop-Process -Id NUMERO_DO_PROCESSO
-```
-
-## 7. Reiniciar o serviço
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\stop.ps1
-powershell -ExecutionPolicy Bypass -File .\start.ps1
-```
-
-## 8. Atualização das Tabelas
-
-1. Acesse o sistema pelo navegador: `http://127.0.0.1:8001`.
-2. Clique no botão **⚙ Gerenciar Tabelas** no canto superior direito.
-3. Arraste ou selecione os arquivos (`.txt` ou planilhas `.xlsx`) baixados da ANS (pode ser apenas uma tabela, como `Tab_18.xlsx`, ou várias juntas).
-4. O sistema valida automaticamente o cabeçalho e identifica a tabela correspondente.
-5. Clique em **Iniciar Atualização**. O processo ocorre em segundo plano com barra de progresso em tempo real, sem travar as buscas. Os arquivos temporários enviados são automaticamente excluídos após a importação.
-
-## Observações
-
-- A base de dados ativa fica em `data/tuss64.db`.
-- Atualizações granulares preservam as tabelas que não foram enviadas.
-- A porta usada pelo sistema é `8001`.
-- O endereço do sistema é sempre local: `http://127.0.0.1:8001`.

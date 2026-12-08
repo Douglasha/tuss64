@@ -1,0 +1,103 @@
+"use strict";
+
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const ExcelJS = require("exceljs");
+
+const search = require("../src/search");
+const updater = require("../src/updater");
+
+describe("Updater TXT & XLSX Tests", () => {
+  let tmpDir;
+  let dbPath;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tuss64-updater-"));
+    dbPath = path.join(tmpDir, "tuss64.db");
+    updater.initDatabase(dbPath);
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("inspects and updates a TXT table while preserving other tables", async () => {
+    const tab18Path = path.join(tmpDir, "Tab_18.txt");
+    const tab20Path = path.join(tmpDir, "Tab_20.txt");
+
+    fs.writeFileSync(
+      tab18Path,
+      "Cabecalho ANS\n" +
+        "Terminologia\tCódigo TUSS\tForma de envio\tCódigo do grupo\tDescrição do grupo\tData de início de vigência\tData de fim de vigência\tData de fim de implantação\n" +
+        "18\t60000015\tConsolidado\t01\tDiária de Enfermaria\t01/01/2020\t\t\n",
+      "utf8"
+    );
+
+    fs.writeFileSync(
+      tab20Path,
+      "Terminologia\tCódigo TUSS\tForma de envio\tCódigo do grupo\tDescrição do grupo\tData de início de vigência\tData de fim de vigência\tData de fim de implantação\n" +
+        "20\t90000001\tIndividualizado\t02\tDipirona Sódica\t01/01/2021\t\t\n",
+      "utf8"
+    );
+
+    const info18 = await updater.inspectFile(tab18Path);
+    assert.equal(info18.table_no, "18");
+
+    await updater.updateDatabaseTables(dbPath, [tab18Path, tab20Path]);
+    let status = updater.getDatabaseStatus(dbPath);
+    assert.equal(status.total_rows, 2);
+    assert.equal(status.tables["18"].count, 1);
+    assert.equal(status.tables["20"].count, 1);
+
+    // Atualiza apenas Tabela 18 e garante que Tabela 20 permanece intacta
+    fs.writeFileSync(
+      tab18Path,
+      "Terminologia\tCódigo TUSS\tForma de envio\tCódigo do grupo\tDescrição do grupo\tData de início de vigência\tData de fim de vigência\tData de fim de implantação\n" +
+        "18\t60000099\tIndividualizado\t01\tTaxa de Sala Cirúrgica\t01/01/2025\t\t\n" +
+        "18\t60000100\tConsolidado\t01\tOxigênio Medicinal\t01/01/2025\t\t\n",
+      "utf8"
+    );
+
+    await updater.updateDatabaseTables(dbPath, [tab18Path]);
+    status = updater.getDatabaseStatus(dbPath);
+    assert.equal(status.total_rows, 3);
+    assert.equal(status.tables["18"].count, 2);
+    assert.equal(status.tables["20"].count, 1);
+
+    const found = search.searchRows(dbPath, { q: "cirurgica" });
+    assert.equal(found.count, 1);
+    assert.equal(found.results[0]["Código TUSS"], "60000099");
+  });
+
+  it("inspects and imports an XLSX spreadsheet including date formatting", async () => {
+    const xlsxPath = path.join(tmpDir, "Tab_22_ANS.xlsx");
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("Capa").addRow(["Arquivo oficial ANS"]);
+    const ws = wb.addWorksheet("Tabela 22");
+    ws.addRow([
+      "Terminologia",
+      "Código TUSS",
+      "Forma de envio",
+      "Código do grupo",
+      "Descrição do grupo",
+      "Data de início de vigência",
+      "Data de fim de vigência",
+      "Data de fim de implantação",
+    ]);
+    ws.addRow(["22", "70000018", "Individualizado", "03", "Prótese Ortopédica", new Date(Date.UTC(2024, 4, 15)), "", ""]);
+    await wb.xlsx.writeFile(xlsxPath);
+
+    const info = await updater.inspectFile(xlsxPath);
+    assert.equal(info.table_no, "22");
+    assert.equal(info.is_xlsx, true);
+
+    await updater.updateDatabaseTables(dbPath, [xlsxPath]);
+    const res = search.searchBatch(dbPath, "70000018");
+    assert.equal(res.foundCodes, 1);
+    assert.equal(res.results[0].Terminologia, "22");
+    assert.equal(res.results[0]["Data de início de vigência"], "15/05/2024");
+  });
+});

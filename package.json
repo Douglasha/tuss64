@@ -1,6 +1,6 @@
 {
   "name": "tuss64",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Sistema web interno de pesquisa TUSS 64 (Tabelas 18, 19, 20 e 22 da ANS) em Node.js + Tailwind CSS",
   "private": true,
   "main": "src/server.js",
@@ -14,11 +14,13 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "exceljs": "^4.4.0",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "saxes": "^6.0.0",
+    "yauzl": "^3.2.0"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.1.0",
+    "exceljs": "^4.4.0",
     "tailwindcss": "^4.1.0"
   }
 }

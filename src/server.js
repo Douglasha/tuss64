@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const express = require("express");
 
@@ -10,7 +11,7 @@ const search = require("./search");
 const updater = require("./updater");
 
 const SESSION_COOKIE_NAME = "tuss64_session";
-const MAX_UPLOAD_BYTES = 300 * 1024 * 1024; // 300MB
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1GB
 
 function makeSafeFilename(name) {
   const base = path.basename(String(name || ""));
@@ -207,7 +208,7 @@ function createApp(options = {}) {
 
       const contentLength = Number.parseInt(String(req.headers["content-length"] || "0"), 10);
       if (contentLength > MAX_UPLOAD_BYTES) {
-        throw new Error("Arquivo muito grande (máximo 300MB).");
+        throw new Error("Arquivo muito grande (máximo 1GB).");
       }
 
       const safeName = makeSafeFilename(rawFilename);
@@ -215,16 +216,19 @@ function createApp(options = {}) {
       tempFilePath = path.join(tempDir, safeName);
 
       let receivedBytes = 0;
+      const byteCounter = new Transform({
+        transform(chunk, _encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > MAX_UPLOAD_BYTES) {
+            callback(new Error("Arquivo muito grande (máximo 1GB)."));
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
       const writeStream = fs.createWriteStream(tempFilePath);
 
-      req.on("data", (chunk) => {
-        receivedBytes += chunk.length;
-        if (receivedBytes > MAX_UPLOAD_BYTES) {
-          req.destroy(new Error("Arquivo muito grande (máximo 300MB)."));
-        }
-      });
-
-      await pipeline(req, writeStream);
+      await pipeline(req, byteCounter, writeStream);
 
       if (receivedBytes <= 0) {
         throw new Error("Conteúdo do arquivo vazio.");
@@ -515,6 +519,8 @@ function main() {
     console.log("Pesquisa TUSS 64 (Node.js + Tailwind)");
     console.log(`Escutando em: http://${host}:${port}`);
   });
+  server.requestTimeout = 30 * 60 * 1000; // 30 min para uploads grandes
+  server.headersTimeout = 120 * 1000;
 
   const shutdown = () => {
     console.log("Encerrando servidor...");

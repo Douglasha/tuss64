@@ -653,11 +653,12 @@ fileInput.addEventListener("change", () => {
 async function handleFilesSelected(fileList) {
   modalAlert.hidden = true;
   progressSection.hidden = false;
-  progressBar.style.width = "10%";
-  progressLabel.textContent = `Enviando e validando ${fileList.length} arquivo(s)...`;
 
   for (let i = 0; i < fileList.length; i++) {
     const file = fileList[i];
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    progressBar.style.width = `${Math.round(((i + 0.3) / fileList.length) * 100)}%`;
+    progressLabel.textContent = `Enviando e validando ${file.name} (${sizeMb} MB) — arquivo ${i + 1} de ${fileList.length}...`;
     try {
       const uploadRes = await apiFetch(`/api/admin/upload?filename=${encodeURIComponent(file.name)}`, {
         method: "POST",
@@ -668,7 +669,11 @@ async function handleFilesSelected(fileList) {
       if (!uploadRes.ok) throw new Error(data.error || `Falha no envio de ${file.name}`);
       stagedFiles.push(data);
     } catch (err) {
-      setAlertBox(modalAlert, "error", err.message);
+      const msg =
+        err.message === "Failed to fetch"
+          ? `Conexão interrompida ao enviar ${file.name} (${sizeMb} MB). Se o arquivo for muito grande ou houver proxy reverso (ex.: Nginx), tente novamente ou copie o arquivo para data/inbox/ no servidor.`
+          : err.message;
+      setAlertBox(modalAlert, "error", msg);
     }
   }
 

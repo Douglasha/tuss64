@@ -100,4 +100,46 @@ describe("Updater TXT & XLSX Tests", () => {
     assert.equal(res.results[0].Terminologia, "22");
     assert.equal(res.results[0]["Data de início de vigência"], "15/05/2024");
   });
+
+  it("streams multi-sheet large Tabela 19 XLSX with low memory", async () => {
+    const xlsxPath = path.join(tmpDir, "Tab_19_Multi.xlsx");
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("Capa").addRow(["TUSS Tabela 19"]);
+
+    const header = [
+      "Terminologia",
+      "Código TUSS",
+      "Forma de envio",
+      "Código do grupo",
+      "Descrição do grupo",
+      "Data de início de vigência",
+      "Data de fim de vigência",
+      "Data de fim de implantação",
+    ];
+
+    const ws1 = wb.addWorksheet("Parte 1");
+    ws1.addRow(header);
+    for (let i = 0; i < 2000; i += 1) {
+      ws1.addRow(["19", String(19000000 + i), "Individualizado", "01", "Procedimento Parte 1", "01/01/2025", "", ""]);
+    }
+
+    const ws2 = wb.addWorksheet("Parte 2");
+    ws2.addRow(header);
+    for (let i = 0; i < 1500; i += 1) {
+      ws2.addRow(["19", String(19500000 + i), "Consolidado", "02", "Procedimento Parte 2", "01/02/2025", "", ""]);
+    }
+
+    await wb.xlsx.writeFile(xlsxPath);
+
+    const info = await updater.inspectFile(xlsxPath);
+    assert.equal(info.table_no, "19");
+    assert.equal(info.sheet_targets.length, 2);
+
+    await updater.updateDatabaseTables(dbPath, [xlsxPath]);
+    const status = updater.getDatabaseStatus(dbPath);
+    assert.equal(status.tables["19"].count, 3500);
+
+    const batch = search.searchBatch(dbPath, "19000000, 19501499");
+    assert.equal(batch.foundCodes, 2);
+  });
 });

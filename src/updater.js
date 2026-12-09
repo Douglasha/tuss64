@@ -3,7 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
-const ExcelJS = require("exceljs");
+const { SaxesParser } = require("saxes");
+const yauzl = require("yauzl");
 
 const TABLE_NAMES = {
   "18": "Diárias, taxas e gases medicinais",
@@ -13,6 +14,7 @@ const TABLE_NAMES = {
 };
 
 const BATCH_YIELD_SIZE = 5000;
+const PROGRESS_ROW_INTERVAL = 25000;
 
 function normalize(value) {
   return String(value ?? "")
@@ -32,39 +34,36 @@ function stripQuotes(value) {
   return trimmed.replace(/^"+|"+$/g, "").trim();
 }
 
+function colToIdx(colStr) {
+  let idx = 0;
+  for (let i = 0; i < colStr.length; i += 1) {
+    const code = colStr.charCodeAt(i);
+    if (code >= 65 && code <= 90) {
+      idx = idx * 26 + (code - 64);
+    } else if (code >= 97 && code <= 122) {
+      idx = idx * 26 + (code - 96);
+    }
+  }
+  return Math.max(0, idx - 1);
+}
+
 function formatExcelDate(val) {
   if (val === null || val === undefined || val === "") return "";
-  if (val instanceof Date && !Number.isNaN(val.getTime())) {
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(val.getUTCDate())}/${pad(val.getUTCMonth() + 1)}/${val.getUTCFullYear()}`;
+  const str = String(val).trim();
+  if (!str) return "";
+  // ISO date string (e.g. 2024-05-15 or 2024-05-15T00:00:00.000Z)
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
   }
-  if (typeof val === "number" && val >= 32874 && val <= 73050 && Number.isInteger(val)) {
+  const num = Number(str);
+  if (!Number.isNaN(num) && num >= 32874 && num <= 73050 && Number.isInteger(num)) {
     const epoch = Date.UTC(1899, 11, 30);
-    const d = new Date(epoch + val * 86400000);
+    const d = new Date(epoch + num * 86400000);
     const pad = (n) => String(n).padStart(2, "0");
     return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
   }
-  if (typeof val === "string") {
-    const num = Number(val);
-    if (!Number.isNaN(num) && num >= 32874 && num <= 73050 && Number.isInteger(num)) {
-      return formatExcelDate(num);
-    }
-    return val.trim();
-  }
-  return String(val).trim();
-}
-
-function cellToString(val) {
-  if (val === null || val === undefined) return "";
-  if (val instanceof Date) return formatExcelDate(val);
-  if (typeof val === "object") {
-    if (Array.isArray(val.richText)) {
-      return val.richText.map((part) => part.text || "").join("").trim();
-    }
-    if (val.text !== undefined) return String(val.text).trim();
-    if (val.result !== undefined) return cellToString(val.result);
-  }
-  return String(val).trim();
+  return str;
 }
 
 function detectFileEncoding(filePath) {
@@ -218,43 +217,376 @@ async function* readTextLines(filePath, encoding) {
   }
 }
 
+// ==================== Streaming XLSX (yauzl + saxes) ====================
+
+function openZipEntries(filePath) {
+  return new Promise((resolve, reject) => {
+    yauzl.open(filePath, { lazyEntries: true, autoClose: false }, (err, zipfile) => {
+      if (err) return reject(err);
+      const entries = new Map();
+      const lowerEntries = new Map();
+
+      zipfile.on("entry", (entry) => {
+        const key = entry.fileName.replace(/\\/g, "/").replace(/^\/+/, "");
+        entries.set(key, entry);
+        lowerEntries.set(key.toLowerCase(), entry);
+        zipfile.readEntry();
+      });
+
+      zipfile.on("end", () => resolve({ zipfile, entries, lowerEntries }));
+      zipfile.on("error", (zErr) => {
+        try {
+          zipfile.close();
+        } catch {
+          // ignore
+        }
+        reject(zErr);
+      });
+
+      zipfile.readEntry();
+    });
+  });
+}
+
+function findZipEntry(zipCtx, entryPath) {
+  const clean = String(entryPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  return zipCtx.entries.get(clean) || zipCtx.lowerEntries.get(clean.toLowerCase()) || null;
+}
+
+function openEntryStream(zipfile, entry) {
+  return new Promise((resolve, reject) => {
+    zipfile.openReadStream(entry, (err, stream) => {
+      if (err) return reject(err);
+      resolve(stream);
+    });
+  });
+}
+
+async function readEntryText(zipfile, entry) {
+  const stream = await openEntryStream(zipfile, entry);
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function localName(tagName) {
+  const idx = tagName.indexOf(":");
+  return idx === -1 ? tagName : tagName.slice(idx + 1);
+}
+
+async function readXlsxSheets(zipCtx) {
+  const wbEntry = findZipEntry(zipCtx, "xl/workbook.xml");
+  const relsEntry = findZipEntry(zipCtx, "xl/_rels/workbook.xml.rels");
+  if (!wbEntry || !relsEntry) {
+    throw new Error("Estrutura XML de planilha Excel inválida (workbook.xml ausente).");
+  }
+
+  const [wbXml, relsXml] = await Promise.all([
+    readEntryText(zipCtx.zipfile, wbEntry),
+    readEntryText(zipCtx.zipfile, relsEntry),
+  ]);
+
+  const relMap = new Map();
+  const relParser = new SaxesParser({ xmlns: false });
+  relParser.on("opentag", (node) => {
+    if (localName(node.name) === "Relationship") {
+      const id = node.attributes.Id;
+      const target = node.attributes.Target;
+      if (id && target) relMap.set(id, target);
+    }
+  });
+  relParser.write(relsXml).close();
+
+  const sheets = [];
+  const wbParser = new SaxesParser({ xmlns: false });
+  wbParser.on("opentag", (node) => {
+    if (localName(node.name) === "sheet") {
+      const name = node.attributes.name || "";
+      const rid = node.attributes["r:id"] || node.attributes.id || "";
+      const rawTarget = relMap.get(rid);
+      if (rawTarget) {
+        let normalizedTarget = rawTarget.replace(/\\/g, "/");
+        if (normalizedTarget.startsWith("/")) {
+          normalizedTarget = normalizedTarget.replace(/^\/+/, "");
+        } else if (!normalizedTarget.toLowerCase().startsWith("xl/")) {
+          normalizedTarget = path.posix.normalize(`xl/${normalizedTarget}`);
+        }
+        sheets.push({ name, target: normalizedTarget });
+      }
+    }
+  });
+  wbParser.write(wbXml).close();
+
+  return sheets;
+}
+
+async function readSharedStrings(zipCtx, neededIndices = null) {
+  const entry = findZipEntry(zipCtx, "xl/sharedStrings.xml");
+  if (!entry) {
+    return neededIndices ? new Map() : [];
+  }
+
+  let maxNeeded = -1;
+  if (neededIndices) {
+    if (neededIndices.size === 0) return new Map();
+    for (const idx of neededIndices) {
+      if (idx > maxNeeded) maxNeeded = idx;
+    }
+  }
+
+  const result = neededIndices ? new Map() : [];
+  const stream = await openEntryStream(zipCtx.zipfile, entry);
+  const decoder = new TextDecoder("utf-8");
+  const parser = new SaxesParser({ xmlns: false });
+
+  let inSi = false;
+  let inT = false;
+  let inRPh = false;
+  let currentIndex = 0;
+  let currentText = "";
+  let stopEarly = false;
+
+  parser.on("opentag", (node) => {
+    const name = localName(node.name);
+    if (name === "si") {
+      inSi = true;
+      currentText = "";
+    } else if (inSi && name === "rPh") {
+      inRPh = true;
+    } else if (inSi && !inRPh && name === "t") {
+      inT = true;
+    }
+  });
+
+  parser.on("text", (text) => {
+    if (inSi && inT && !inRPh) {
+      currentText += text;
+    }
+  });
+
+  parser.on("closetag", (node) => {
+    const name = localName(node.name);
+    if (name === "t") {
+      inT = false;
+    } else if (name === "rPh") {
+      inRPh = false;
+    } else if (name === "si") {
+      if (neededIndices) {
+        if (neededIndices.has(currentIndex)) {
+          result.set(currentIndex, currentText);
+        }
+        if (result.size >= neededIndices.size || currentIndex >= maxNeeded) {
+          stopEarly = true;
+        }
+      } else {
+        result.push(currentText);
+      }
+      currentIndex += 1;
+      inSi = false;
+      currentText = "";
+    }
+  });
+
+  try {
+    for await (const chunk of stream) {
+      parser.write(decoder.decode(chunk, { stream: true }));
+      if (stopEarly) {
+        stream.destroy();
+        break;
+      }
+    }
+    if (!stopEarly) {
+      const tail = decoder.decode();
+      if (tail) parser.write(tail);
+      parser.close();
+    }
+  } catch (err) {
+    if (!stopEarly) throw err;
+  }
+
+  return result;
+}
+
+/**
+ * Streams worksheet rows one-by-one using constant memory.
+ * If sharedStrings is null, shared-string cells are returned as `{ sstIdx: number }`
+ * so inspectXlsx can resolve only the tiny set of strings used in the first 200 rows.
+ */
+async function* streamWorksheetRows(zipfile, entry, sharedStrings = null, maxRows = Infinity) {
+  const stream = await openEntryStream(zipfile, entry);
+  const decoder = new TextDecoder("utf-8");
+  const parser = new SaxesParser({ xmlns: false });
+
+  const pendingRows = [];
+  let inRow = false;
+  let inCell = false;
+  let inValue = false;
+  let inInlineStr = false;
+  let inInlineT = false;
+
+  let rowCells = [];
+  let currentColIdx = -1;
+  let currentCellType = "";
+  let currentCellVal = "";
+
+  parser.on("opentag", (node) => {
+    const name = localName(node.name);
+    if (name === "row") {
+      inRow = true;
+      rowCells = [];
+      currentColIdx = -1;
+    } else if (inRow && name === "c") {
+      inCell = true;
+      currentCellType = node.attributes.t || "";
+      currentCellVal = "";
+      const ref = node.attributes.r || "";
+      if (ref) {
+        const letters = ref.replace(/[^A-Za-z]/g, "");
+        currentColIdx = letters ? colToIdx(letters) : currentColIdx + 1;
+      } else {
+        currentColIdx += 1;
+      }
+    } else if (inCell && name === "v") {
+      inValue = true;
+    } else if (inCell && name === "is") {
+      inInlineStr = true;
+    } else if (inInlineStr && name === "t") {
+      inInlineT = true;
+    }
+  });
+
+  parser.on("text", (text) => {
+    if (inValue || inInlineT) {
+      currentCellVal += text;
+    }
+  });
+
+  parser.on("closetag", (node) => {
+    const name = localName(node.name);
+    if (name === "v") {
+      inValue = false;
+    } else if (name === "t" && inInlineStr) {
+      inInlineT = false;
+    } else if (name === "is") {
+      inInlineStr = false;
+    } else if (name === "c" && inCell) {
+      let resolved = currentCellVal.trim();
+      if (currentCellType === "s") {
+        const idx = Number.parseInt(resolved, 10);
+        if (!Number.isNaN(idx)) {
+          if (sharedStrings === null) {
+            resolved = { sstIdx: idx };
+          } else if (sharedStrings instanceof Map) {
+            resolved = (sharedStrings.get(idx) ?? "").trim();
+          } else if (Array.isArray(sharedStrings)) {
+            resolved = (sharedStrings[idx] ?? "").trim();
+          }
+        }
+      }
+      if (currentColIdx >= 0) {
+        rowCells[currentColIdx] = resolved;
+      }
+      inCell = false;
+      currentCellType = "";
+      currentCellVal = "";
+    } else if (name === "row" && inRow) {
+      inRow = false;
+      pendingRows.push(rowCells);
+      rowCells = [];
+    }
+  });
+
+  let yielded = 0;
+  let destroyedEarly = false;
+
+  try {
+    for await (const chunk of stream) {
+      parser.write(decoder.decode(chunk, { stream: true }));
+      while (pendingRows.length > 0) {
+        yield pendingRows.shift();
+        yielded += 1;
+        if (yielded >= maxRows) {
+          destroyedEarly = true;
+          stream.destroy();
+          return;
+        }
+      }
+    }
+    const tail = decoder.decode();
+    if (tail) parser.write(tail);
+    parser.close();
+    while (pendingRows.length > 0) {
+      yield pendingRows.shift();
+      yielded += 1;
+      if (yielded >= maxRows) return;
+    }
+  } catch (err) {
+    if (!destroyedEarly) throw err;
+  }
+}
+
+function resolveRawCell(cell, sstMap) {
+  if (cell === null || cell === undefined) return "";
+  if (typeof cell === "object" && typeof cell.sstIdx === "number") {
+    return (sstMap.get(cell.sstIdx) ?? "").trim();
+  }
+  return String(cell).trim();
+}
+
 async function inspectXlsx(filePath) {
   const stat = fs.statSync(filePath);
   if (stat.size === 0) {
     throw new Error(`Arquivo vazio ou inexistente: ${path.basename(filePath)}`);
   }
 
-  let targetSheetName = null;
-  let detectedTableNo = null;
-  let detectedHeader = null;
-  let firstNonCapaSheet = null;
-  let firstSheet = null;
-
+  let zipCtx = null;
   try {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(filePath);
+    zipCtx = await openZipEntries(filePath);
+    const sheets = await readXlsxSheets(zipCtx);
+    if (sheets.length === 0) {
+      throw new Error("Nenhuma aba encontrada na planilha.");
+    }
 
-    for (const worksheet of workbook.worksheets) {
-      const sheetName = worksheet.name || "";
-      if (!firstSheet) firstSheet = sheetName;
-      if (workbook.worksheets.length > 1 && normalize(sheetName) === "capa") {
-        continue;
+    const candidateSheets =
+      sheets.length > 1 ? sheets.filter((s) => normalize(s.name) !== "capa") : sheets;
+    const sheetsToScan = candidateSheets.length > 0 ? candidateSheets : sheets;
+
+    // 1. Lê no máximo as primeiras 200 linhas de cada aba candidata e coleta os índices de sharedStrings necessários
+    const sampledSheets = [];
+    const neededSstIndices = new Set();
+
+    for (const sheet of sheetsToScan) {
+      const entry = findZipEntry(zipCtx, sheet.target);
+      if (!entry) continue;
+
+      const rawRows = [];
+      for await (const row of streamWorksheetRows(zipCtx.zipfile, entry, null, 200)) {
+        rawRows.push(row);
+        for (const cell of row) {
+          if (cell && typeof cell === "object" && typeof cell.sstIdx === "number") {
+            neededSstIndices.add(cell.sstIdx);
+          }
+        }
       }
-      if (!firstNonCapaSheet) firstNonCapaSheet = sheetName;
+      sampledSheets.push({ ...sheet, rawRows });
+    }
 
+    // 2. Lê apenas os poucos índices necessários do sharedStrings.xml (constante em memória)
+    const sstMap = await readSharedStrings(zipCtx, neededSstIndices);
+
+    // 3. Identifica todas as abas de dados válidas e a tabela correspondente
+    const matchedSheets = [];
+    let detectedTableNo = null;
+    let detectedHeader = null;
+
+    for (const sheet of sampledSheets) {
       let header = null;
       let tableNo = null;
-      let scannedRows = 0;
 
-      for (let r = 1; r <= Math.min(worksheet.rowCount, 200); r += 1) {
-        scannedRows += 1;
-        const row = worksheet.getRow(r);
-        const rawVals = row.values || [];
-        const vals = [];
-        for (let col = 1; col < rawVals.length; col += 1) {
-          vals.push(cellToString(rawVals[col]));
-        }
-
+      for (const rawRow of sheet.rawRows) {
+        const vals = Array.from({ length: rawRow.length }, (_, i) => resolveRawCell(rawRow[i], sstMap));
         if (!header) {
           if (vals[0] && normalize(vals[0]).startsWith("terminologia")) {
             header = vals;
@@ -266,53 +598,67 @@ async function inspectXlsx(filePath) {
             break;
           }
         }
-        if (scannedRows >= 200) break;
       }
 
       if (header && tableNo) {
-        targetSheetName = sheetName;
-        detectedHeader = header;
-        detectedTableNo = tableNo;
-        break;
+        if (!detectedTableNo) {
+          detectedTableNo = tableNo;
+          detectedHeader = header;
+        }
+        if (tableNo === detectedTableNo) {
+          matchedSheets.push({ name: sheet.name, target: sheet.target, header });
+        }
       }
     }
-  } catch (err) {
-    throw new Error(`Arquivo Excel inválido ou corrompido: '${path.basename(filePath)}' (${err.message}).`);
-  }
 
-  if (!detectedTableNo) {
-    const match = path.basename(filePath).match(/(?:tab(?:ela)?_?)(18|19|20|22)\b/i);
-    if (match && (firstNonCapaSheet || firstSheet)) {
-      detectedTableNo = match[1];
-      targetSheetName = firstNonCapaSheet || firstSheet;
-      detectedHeader = [
-        "Terminologia",
-        "Código TUSS",
-        "Forma de envio",
-        "Código do grupo",
-        "Descrição do grupo",
-        "Data de início de vigência",
-        "Data de fim de vigência",
-        "Data de fim de implantação",
-      ];
+    if (!detectedTableNo) {
+      const match = path.basename(filePath).match(/(?:tab(?:ela)?_?)(18|19|20|22)\b/i);
+      if (match && sheetsToScan.length > 0) {
+        detectedTableNo = match[1];
+        detectedHeader = [
+          "Terminologia",
+          "Código TUSS",
+          "Forma de envio",
+          "Código do grupo",
+          "Descrição do grupo",
+          "Data de início de vigência",
+          "Data de fim de vigência",
+          "Data de fim de implantação",
+        ];
+        matchedSheets.push({ name: sheetsToScan[0].name, target: sheetsToScan[0].target, header: detectedHeader });
+      }
+    }
+
+    if (!detectedTableNo || !TABLE_NAMES[detectedTableNo]) {
+      throw new Error(`Não foi possível identificar a Tabela (18, 19, 20 ou 22) na planilha '${path.basename(filePath)}'.`);
+    }
+
+    return {
+      file_name: path.basename(filePath),
+      file_path: filePath,
+      table_no: detectedTableNo,
+      table_name: TABLE_NAMES[detectedTableNo],
+      header: detectedHeader,
+      sheet_name: matchedSheets[0].name,
+      sheet_targets: matchedSheets.map((s) => s.target),
+      encoding: "utf-8",
+      file_size: stat.size,
+      is_xlsx: true,
+    };
+  } catch (err) {
+    if (String(err.message || "").includes("Não foi possível identificar a Tabela")) {
+      throw err;
+    }
+    throw new Error(`Arquivo Excel inválido ou corrompido: '${path.basename(filePath)}' (${err.message}).`);
+  } finally {
+    if (zipCtx?.zipfile) {
+      try {
+        zipCtx.zipfile.close();
+      } catch {
+        // ignore
+      }
     }
   }
-
-  if (!detectedTableNo || !TABLE_NAMES[detectedTableNo]) {
-    throw new Error(`Não foi possível identificar a Tabela (18, 19, 20 ou 22) na planilha '${path.basename(filePath)}'.`);
-  }
-
-  return {
-    file_name: path.basename(filePath),
-    file_path: filePath,
-    table_no: detectedTableNo,
-    table_name: TABLE_NAMES[detectedTableNo],
-    header: detectedHeader,
-    sheet_name: targetSheetName,
-    encoding: "utf-8",
-    file_size: stat.size,
-    is_xlsx: true,
-  };
 }
 
 async function inspectFile(filePath) {
@@ -381,58 +727,78 @@ async function inspectFile(filePath) {
   };
 }
 
-async function* iterXlsxRows(info) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(info.file_path);
+function buildColumnGetter(header) {
+  const colIndex = {};
+  (header || []).forEach((colName, idx) => {
+    colIndex[normalize(colName)] = idx;
+  });
 
-  const worksheet =
-    (info.sheet_name && workbook.getWorksheet(info.sheet_name)) ||
-    workbook.worksheets.find((ws) => normalize(ws.name) !== "capa") ||
-    workbook.worksheets[0];
-
-  if (!worksheet) return;
-
-  let headerFound = false;
-  for (let r = 1; r <= worksheet.rowCount; r += 1) {
-    const row = worksheet.getRow(r);
-    const rawVals = row.values || [];
-    const vals = [];
-    for (let col = 1; col < rawVals.length; col += 1) {
-      vals.push(rawVals[col]);
-    }
-
-    const strVals = vals.map(cellToString);
-    if (!headerFound) {
-      if (strVals[0] && normalize(strVals[0]).startsWith("terminologia")) {
-        headerFound = true;
+  return (parts, fallbackIdx, ...names) => {
+    for (const name of names) {
+      const idx = colIndex[normalize(name)];
+      if (idx !== undefined) {
+        return stripQuotes(parts[idx] ?? "");
       }
-      continue;
     }
+    return stripQuotes(parts[fallbackIdx] ?? "");
+  };
+}
 
-    if (!strVals.some(Boolean)) continue;
+async function* iterXlsxRows(info) {
+  const zipCtx = await openZipEntries(info.file_path);
+  try {
+    const sharedStrings = await readSharedStrings(zipCtx, null);
+    const targets = info.sheet_targets && info.sheet_targets.length > 0 ? info.sheet_targets : [];
 
-    const terminologia = strVals[0] || info.table_no;
-    const code = strVals[1] || "";
-    const sendForm = strVals[2] || "";
-    const groupCode = strVals[3] || "";
-    const groupDesc = strVals[4] || "";
-    const startDate = formatExcelDate(vals[5]);
-    const endDate = formatExcelDate(vals[6]);
-    const implantEndDate = formatExcelDate(vals[7]);
+    for (const target of targets) {
+      const entry = findZipEntry(zipCtx, target);
+      if (!entry) continue;
 
-    const raw = [
-      info.file_name,
-      terminologia,
-      code,
-      sendForm,
-      groupCode,
-      groupDesc,
-      startDate,
-      endDate,
-      implantEndDate,
-    ];
-    raw.push(normalize(raw.join(" ")));
-    yield raw;
+      let headerFound = false;
+      let getCol = buildColumnGetter(info.header);
+
+      for await (const rawRow of streamWorksheetRows(zipCtx.zipfile, entry, sharedStrings)) {
+        const strVals = Array.from({ length: rawRow.length }, (_, i) => String(rawRow[i] ?? "").trim());
+        if (!headerFound) {
+          if (strVals[0] && normalize(strVals[0]).startsWith("terminologia")) {
+            headerFound = true;
+            getCol = buildColumnGetter(strVals);
+          }
+          continue;
+        }
+
+        if (!strVals.some(Boolean)) continue;
+
+        const terminologia = getCol(strVals, 0, "Terminologia") || info.table_no;
+        const code = getCol(strVals, 1, "Código TUSS", "Codigo TUSS");
+        const sendForm = getCol(strVals, 2, "Forma de envio");
+        const groupCode = getCol(strVals, 3, "Código do grupo", "Codigo do grupo");
+        const groupDesc = getCol(strVals, 4, "Descrição do grupo", "Descricao do grupo");
+        const startDate = formatExcelDate(getCol(strVals, 5, "Data de início de vigência", "Data de inicio de vigencia"));
+        const endDate = formatExcelDate(getCol(strVals, 6, "Data de fim de vigência", "Data de fim de vigencia"));
+        const implantEndDate = formatExcelDate(getCol(strVals, 7, "Data de fim de implantação", "Data de fim de implantacao"));
+
+        const raw = [
+          info.file_name,
+          terminologia,
+          code,
+          sendForm,
+          groupCode,
+          groupDesc,
+          startDate,
+          endDate,
+          implantEndDate,
+        ];
+        raw.push(normalize(raw.join(" ")));
+        yield raw;
+      }
+    }
+  } finally {
+    try {
+      zipCtx.zipfile.close();
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -443,23 +809,7 @@ async function* iterFileRows(info) {
   }
 
   let lineIdx = -1;
-  const header = info.header;
-
-  // Map normalized header names for resilience against encoding differences
-  const colIndex = {};
-  header.forEach((colName, idx) => {
-    colIndex[normalize(colName)] = idx;
-  });
-
-  const getCol = (parts, ...names) => {
-    for (const name of names) {
-      const idx = colIndex[normalize(name)];
-      if (idx !== undefined && idx < parts.length) {
-        return stripQuotes(parts[idx]);
-      }
-    }
-    return "";
-  };
+  const getCol = buildColumnGetter(info.header);
 
   for await (const line of readTextLines(info.file_path, info.encoding)) {
     lineIdx += 1;
@@ -467,14 +817,14 @@ async function* iterFileRows(info) {
     if (!line.trim()) continue;
 
     const parts = line.split("\t").map(stripQuotes);
-    const terminologia = getCol(parts, "Terminologia") || info.table_no;
-    const code = getCol(parts, "Código TUSS", "Codigo TUSS");
-    const sendForm = getCol(parts, "Forma de envio");
-    const groupCode = getCol(parts, "Código do grupo", "Codigo do grupo");
-    const groupDesc = getCol(parts, "Descrição do grupo", "Descricao do grupo");
-    const startDate = getCol(parts, "Data de início de vigência", "Data de inicio de vigencia");
-    const endDate = getCol(parts, "Data de fim de vigência", "Data de fim de vigencia");
-    const implantEndDate = getCol(parts, "Data de fim de implantação", "Data de fim de implantacao");
+    const terminologia = getCol(parts, 0, "Terminologia") || info.table_no;
+    const code = getCol(parts, 1, "Código TUSS", "Codigo TUSS");
+    const sendForm = getCol(parts, 2, "Forma de envio");
+    const groupCode = getCol(parts, 3, "Código do grupo", "Codigo do grupo");
+    const groupDesc = getCol(parts, 4, "Descrição do grupo", "Descricao do grupo");
+    const startDate = getCol(parts, 5, "Data de início de vigência", "Data de inicio de vigencia");
+    const endDate = getCol(parts, 6, "Data de fim de vigência", "Data de fim de vigencia");
+    const implantEndDate = getCol(parts, 7, "Data de fim de implantação", "Data de fim de implantacao");
 
     const raw = [
       info.file_name,
@@ -550,11 +900,13 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null) {
     for (const [tableNo, fileInfos] of filesByTable.entries()) {
       const tableName = TABLE_NAMES[tableNo];
       const filenamesStr = fileInfos.map((i) => i.file_name).join(", ");
-      const basePct = (tableIdx / totalTables) * 0.9 + 0.05;
+      const tableSpan = 0.9 / totalTables;
+      const basePct = 0.05 + tableIdx * tableSpan;
 
       if (progressCb) {
         progressCb(`Removendo registros antigos da Tabela ${tableNo} (${tableName})...`, basePct);
       }
+      await new Promise((resolve) => setImmediate(resolve));
 
       db.exec("BEGIN");
       try {
@@ -562,22 +914,38 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null) {
         deleteRowsStmt.run(tableNo);
 
         let insertedCount = 0;
-        for (const info of fileInfos) {
+        for (let fileIdx = 0; fileIdx < fileInfos.length; fileIdx += 1) {
+          const info = fileInfos[fileIdx];
           if (progressCb) {
-            progressCb(`Importando ${info.file_name} para Tabela ${tableNo}...`, basePct);
+            progressCb(
+              `Importando ${info.file_name} para Tabela ${tableNo}...`,
+              basePct + tableSpan * (0.1 + (fileIdx / fileInfos.length) * 0.65)
+            );
           }
+
           for await (const rowValues of iterFileRows(info)) {
             insertRowStmt.run(...rowValues);
             insertedCount += 1;
             if (insertedCount % BATCH_YIELD_SIZE === 0) {
+              if (progressCb && insertedCount % PROGRESS_ROW_INTERVAL === 0) {
+                const subPct = Math.min(0.72, 0.12 + (fileIdx / fileInfos.length) * 0.55);
+                progressCb(
+                  `Importando ${info.file_name} — ${insertedCount.toLocaleString("pt-BR")} registros lidos...`,
+                  basePct + tableSpan * subPct
+                );
+              }
               await new Promise((resolve) => setImmediate(resolve));
             }
           }
         }
 
         if (progressCb) {
-          progressCb(`Indexando busca da Tabela ${tableNo} (${insertedCount.toLocaleString("pt-BR")} registros)...`, basePct + 0.05);
+          progressCb(
+            `Indexando busca da Tabela ${tableNo} (${insertedCount.toLocaleString("pt-BR")} registros)...`,
+            basePct + tableSpan * 0.8
+          );
         }
+        await new Promise((resolve) => setImmediate(resolve));
 
         indexFtsStmt.run(tableNo);
 

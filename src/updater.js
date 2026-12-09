@@ -145,6 +145,21 @@ function initDatabase(dbPath, legacyDbPath = null) {
       create index if not exists idx_rows_table on rows(table_no);
       create index if not exists idx_rows_form on rows(send_form);
       create index if not exists idx_rows_file on rows(file);
+
+      create table if not exists update_history (
+        id integer primary key autoincrement,
+        updated_at text not null,
+        table_no text not null,
+        mode text not null default 'replace',
+        previous_count integer not null default 0,
+        new_count integer not null default 0,
+        diff integer not null default 0,
+        inserted_count integer not null default 0,
+        files text not null default '',
+        username text not null default ''
+      );
+
+      create index if not exists idx_update_history_table on update_history(table_no, id desc);
     `);
   } finally {
     db.close();
@@ -174,16 +189,40 @@ function getDatabaseStatus(dbPath) {
       meta[row.key] = row.value;
     }
 
+    const lastDiffByTable = {};
+    try {
+      const historyRows = db.prepare(`
+        select h.table_no, h.diff, h.previous_count, h.new_count
+        from update_history h
+        inner join (
+          select table_no, max(id) as max_id
+          from update_history
+          group by table_no
+        ) latest on latest.max_id = h.id
+      `).all();
+      for (const h of historyRows) {
+        lastDiffByTable[h.table_no] = {
+          diff: Number(h.diff),
+          previous_count: Number(h.previous_count),
+          new_count: Number(h.new_count),
+        };
+      }
+    } catch {
+      // Base antiga sem tabela update_history ainda
+    }
+
     const tables = {};
     let totalRows = 0;
     for (const [num, name] of Object.entries(TABLE_NAMES)) {
       const count = countsByTable[num] || 0;
       totalRows += count;
+      const lastChange = lastDiffByTable[num] || null;
       tables[num] = {
         name,
         count,
         last_update: meta[`table_${num}_updated_at`] || null,
         files: meta[`table_${num}_files`] || null,
+        last_diff: lastChange ? lastChange.diff : null,
       };
     }
 
@@ -193,6 +232,36 @@ function getDatabaseStatus(dbPath) {
       tables,
       last_update: meta.last_updated_at || null,
     };
+  } finally {
+    db.close();
+  }
+}
+
+function getUpdateHistory(dbPath, limit = 50) {
+  initDatabase(dbPath);
+  const safeLimit = Math.max(1, Math.min(Number.parseInt(String(limit || 50), 10) || 50, 200));
+  const db = connectDb(dbPath);
+  try {
+    const rows = db.prepare(`
+      select id, updated_at, table_no, mode, previous_count, new_count, diff, inserted_count, files, username
+      from update_history
+      order by id desc
+      limit ?
+    `).all(safeLimit);
+
+    return rows.map((row) => ({
+      id: Number(row.id),
+      updated_at: row.updated_at,
+      table_no: row.table_no,
+      table_name: TABLE_NAMES[row.table_no] || `Tabela ${row.table_no}`,
+      mode: row.mode || "replace",
+      previous_count: Number(row.previous_count),
+      new_count: Number(row.new_count),
+      diff: Number(row.diff),
+      inserted_count: Number(row.inserted_count),
+      files: row.files || "",
+      username: row.username || "",
+    }));
   } finally {
     db.close();
   }
@@ -857,6 +926,7 @@ function cleanFiles(filePaths) {
 async function updateDatabaseTables(dbPath, filePaths, progressCb = null, options = {}) {
   initDatabase(dbPath);
   const mode = options && options.mode === "append" ? "append" : "replace";
+  const username = String(options && options.username ? options.username : "").trim();
 
   if (progressCb) progressCb("Inspecionando arquivos enviados...", 0.05);
 
@@ -902,6 +972,11 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null, option
     const getTableCountStmt = db.prepare("select count(*) as cnt from rows where table_no = ?");
     const getMetaStmt = db.prepare("select value from meta where key = ?");
     const upsertMetaStmt = db.prepare("insert or replace into meta (key, value) values (?, ?)");
+    const insertHistoryStmt = db.prepare(`
+      insert into update_history (
+        updated_at, table_no, mode, previous_count, new_count, diff, inserted_count, files, username
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
 
     let tableIdx = 0;
     for (const [tableNo, fileInfos] of filesByTable.entries()) {
@@ -921,6 +996,7 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null, option
 
       db.exec("BEGIN");
       try {
+        const previousCount = Number(getTableCountStmt.get(tableNo).cnt);
         let prevMaxId = 0;
         if (mode === "append") {
           prevMaxId = Number(getMaxIdStmt.get().max_id);
@@ -986,16 +1062,32 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null, option
           }
         }
 
+        const diff = totalTableCount - previousCount;
+
         upsertMetaStmt.run(`table_${tableNo}_updated_at`, timestamp);
         upsertMetaStmt.run(`table_${tableNo}_files`, filenamesStr);
         upsertMetaStmt.run(`table_${tableNo}_count`, String(totalTableCount));
         upsertMetaStmt.run("last_updated_at", timestamp);
 
+        insertHistoryStmt.run(
+          timestamp,
+          tableNo,
+          mode,
+          previousCount,
+          totalTableCount,
+          diff,
+          insertedCount,
+          newFilenames.join(", "),
+          username
+        );
+
         db.exec("COMMIT");
 
         results[tableNo] = {
           name: tableName,
+          previous_count: previousCount,
           count: totalTableCount,
+          diff,
           inserted: insertedCount,
           mode,
           files: filenamesStr,
@@ -1028,6 +1120,7 @@ module.exports = {
   connectDb,
   initDatabase,
   getDatabaseStatus,
+  getUpdateHistory,
   inspectFile,
   iterFileRows,
   cleanFiles,

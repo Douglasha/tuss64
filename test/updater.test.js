@@ -172,4 +172,49 @@ describe("Updater TXT & XLSX Tests", () => {
     assert.equal(foundAlfa.count, 1);
     assert.equal(foundBeta.count, 1);
   });
+
+  it("records update history with previous count, new count, diff, mode, and username", async () => {
+    const filePath = path.join(tmpDir, "Tab_18.txt");
+    const header =
+      "Terminologia\tCódigo TUSS\tForma de envio\tCódigo do grupo\tDescrição do grupo\tData de início de vigência\tData de fim de vigência\tData de fim de implantação\n";
+
+    fs.writeFileSync(
+      filePath,
+      header +
+        "18\t60000001\tConsolidado\t01\tItem 1\t01/01/2025\t\t\n" +
+        "18\t60000002\tConsolidado\t01\tItem 2\t01/01/2025\t\t\n" +
+        "18\t60000003\tConsolidado\t01\tItem 3\t01/01/2025\t\t\n",
+      "utf8"
+    );
+    await updater.updateDatabaseTables(dbPath, [filePath], null, { mode: "replace", username: "douglas" });
+
+    // Nova carga com menos 1 item (item descontinuado)
+    fs.writeFileSync(
+      filePath,
+      header +
+        "18\t60000001\tConsolidado\t01\tItem 1\t01/01/2025\t\t\n" +
+        "18\t60000002\tConsolidado\t01\tItem 2\t01/01/2025\t\t\n",
+      "utf8"
+    );
+    await updater.updateDatabaseTables(dbPath, [filePath], null, { mode: "replace", username: "admin" });
+
+    const history = updater.getUpdateHistory(dbPath, 10);
+    assert.equal(history.length, 2);
+
+    // Mais recente primeiro (3 -> 2, diff -1)
+    assert.equal(history[0].table_no, "18");
+    assert.equal(history[0].previous_count, 3);
+    assert.equal(history[0].new_count, 2);
+    assert.equal(history[0].diff, -1);
+    assert.equal(history[0].username, "admin");
+
+    // Primeira carga (0 -> 3, diff +3)
+    assert.equal(history[1].previous_count, 0);
+    assert.equal(history[1].new_count, 3);
+    assert.equal(history[1].diff, 3);
+    assert.equal(history[1].username, "douglas");
+
+    const status = updater.getDatabaseStatus(dbPath);
+    assert.equal(status.tables["18"].last_diff, -1);
+  });
 });

@@ -48,6 +48,8 @@ const progressLabel = document.querySelector("#progressLabel");
 const modalAlert = document.querySelector("#modalAlert");
 const modalCardsGrid = document.querySelector("#modalCardsGrid");
 const checkInboxBtn = document.querySelector("#checkInboxBtn");
+const historyTableBody = document.querySelector("#historyTableBody");
+const refreshHistoryBtn = document.querySelector("#refreshHistoryBtn");
 
 // Modal Usuários
 const usersModal = document.querySelector("#usersModal");
@@ -576,6 +578,19 @@ clearBtn.addEventListener("click", () => {
   searchInput.focus();
 });
 
+function formatDiffBadge(diff) {
+  if (diff === null || diff === undefined) return "";
+  const num = Number(diff);
+  if (Number.isNaN(num)) return "";
+  if (num > 0) {
+    return `<span class="inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-700">+${formatNumber(num)}</span>`;
+  }
+  if (num < 0) {
+    return `<span class="inline-block rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-[11px] font-bold text-red-700">${formatNumber(num)}</span>`;
+  }
+  return `<span class="inline-block rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-600">0</span>`;
+}
+
 async function refreshStatus() {
   try {
     const res = await apiFetch("/api/status");
@@ -587,14 +602,18 @@ async function refreshStatus() {
 
     modalCardsGrid.innerHTML = "";
     ["18", "19", "20", "22"].forEach((num) => {
-      const info = data.tables[num] || { name: "", count: 0, last_update: null };
+      const info = data.tables[num] || { name: "", count: 0, last_update: null, last_diff: null };
       const badgeCls = TABLE_BADGE_CLASSES[num] || "bg-slate-100 text-slate-700";
+      const diffHtml = info.last_diff !== null && info.last_diff !== undefined ? formatDiffBadge(info.last_diff) : "";
       const card = document.createElement("div");
       card.className = "rounded-lg border border-slate-200 bg-white p-3";
       card.innerHTML = `
-        <div class="flex items-center justify-between mb-1">
+        <div class="flex items-center justify-between gap-2 mb-1">
           <span class="rounded-full px-2 py-0.5 text-[11px] font-bold ${badgeCls}">Tabela ${num}</span>
-          <span class="text-sm font-bold text-slate-900">${formatNumber(info.count)}</span>
+          <div class="flex items-center gap-1.5">
+            ${diffHtml}
+            <span class="text-sm font-bold text-slate-900">${formatNumber(info.count)}</span>
+          </div>
         </div>
         <div class="text-xs text-slate-600">${htmlEscape(info.name)}</div>
         <div class="text-[11px] text-slate-400 mt-1">${info.last_update ? "Última carga: " + htmlEscape(info.last_update) : "Nenhuma carga registrada"}</div>
@@ -606,11 +625,57 @@ async function refreshStatus() {
   }
 }
 
+async function loadUpdateHistory() {
+  if (!historyTableBody) return;
+  try {
+    const res = await apiFetch("/api/admin/history?limit=50");
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = data.history || [];
+
+    if (!list.length) {
+      historyTableBody.innerHTML = `<tr><td colspan="7" class="px-3 py-4 text-center text-slate-400">Nenhuma atualização registrada ainda.</td></tr>`;
+      return;
+    }
+
+    historyTableBody.innerHTML = list
+      .map((item) => {
+        const badgeCls = TABLE_BADGE_CLASSES[item.table_no] || "bg-slate-100 text-slate-700";
+        const modeLabel = item.mode === "append" ? "Anexar" : "Substituir";
+        const modeCls =
+          item.mode === "append"
+            ? "bg-amber-50 text-amber-800 border-amber-200"
+            : "bg-slate-100 text-slate-700 border-slate-200";
+        const metaParts = [];
+        if (item.username) metaParts.push(`<strong>${htmlEscape(item.username)}</strong>`);
+        if (item.files) metaParts.push(`<span class="text-slate-500">${htmlEscape(item.files)}</span>`);
+
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="px-3 py-2 whitespace-nowrap text-slate-600">${htmlEscape(item.updated_at)}</td>
+            <td class="px-3 py-2 whitespace-nowrap"><span class="rounded-full px-2 py-0.5 text-[11px] font-bold ${badgeCls}">Tab ${htmlEscape(item.table_no)}</span></td>
+            <td class="px-3 py-2 whitespace-nowrap"><span class="rounded-full border px-2 py-0.5 text-[11px] font-semibold ${modeCls}">${modeLabel}</span></td>
+            <td class="px-3 py-2 text-right font-mono text-slate-600">${formatNumber(item.previous_count)}</td>
+            <td class="px-3 py-2 text-right font-mono font-bold text-slate-900">${formatNumber(item.new_count)}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">${formatDiffBadge(item.diff)}</td>
+            <td class="px-3 py-2 text-slate-700">${metaParts.join(" · ") || "—"}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch {
+    historyTableBody.innerHTML = `<tr><td colspan="7" class="px-3 py-4 text-center text-red-500">Erro ao carregar histórico.</td></tr>`;
+  }
+}
+
+refreshHistoryBtn.addEventListener("click", loadUpdateHistory);
+
 // ==================== Modal Gerenciar Tabelas ====================
 function openModal() {
   manageModal.classList.add("open");
   manageModal.setAttribute("aria-hidden", "false");
   refreshStatus();
+  loadUpdateHistory();
   modalAlert.hidden = true;
   if (!stagedFiles.length) {
     importMode.value = "replace";
@@ -803,6 +868,7 @@ applyUpdateBtn.addEventListener("click", async () => {
           renderStagedList();
           setAlertBox(modalAlert, "success", "Tabelas atualizadas com sucesso! A base já está ativa.");
           refreshStatus();
+          loadUpdateHistory();
         }
       } catch {
         // Ignora erro transitório

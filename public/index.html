@@ -200,6 +200,33 @@
         </div>
 
         <div id="modalAlert" hidden class="rounded-lg px-3.5 py-2.5 text-sm"></div>
+
+        <div class="pt-2 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Histórico de Atualizações</div>
+            <button type="button" id="refreshHistoryBtn" class="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+              ↻ Atualizar histórico
+            </button>
+          </div>
+          <div class="overflow-auto max-h-56 rounded-xl border border-slate-200 bg-white">
+            <table class="w-full min-w-[640px] border-collapse text-left text-xs">
+              <thead class="sticky top-0 bg-slate-50 text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-2 font-bold">Data/Hora</th>
+                  <th class="px-3 py-2 font-bold">Tabela</th>
+                  <th class="px-3 py-2 font-bold">Modo</th>
+                  <th class="px-3 py-2 font-bold text-right">Antes</th>
+                  <th class="px-3 py-2 font-bold text-right">Depois</th>
+                  <th class="px-3 py-2 font-bold text-right">Variação</th>
+                  <th class="px-3 py-2 font-bold">Usuário / Arquivos</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody" class="divide-y divide-slate-200">
+                <tr><td colspan="7" class="px-3 py-4 text-center text-slate-400">Nenhuma atualização registrada ainda.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <div class="flex justify-end gap-2.5 border-t border-slate-200 bg-slate-50 px-6 py-4">

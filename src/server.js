@@ -407,6 +407,11 @@ function createApp(options = {}) {
     res.json({ ...updateState });
   });
 
+  app.get("/api/admin/history", requireAdmin, (req, res) => {
+    const limit = Number.parseInt(String(req.query.limit || "50"), 10) || 50;
+    res.json({ history: updater.getUpdateHistory(dbPath, limit) });
+  });
+
   app.get("/api/admin/inbox", requireAdmin, async (_req, res) => {
     ensureStorage();
     const entries = fs.readdirSync(inboxDir, { withFileTypes: true });
@@ -456,7 +461,7 @@ function createApp(options = {}) {
       }
 
       const mode = req.body?.mode === "append" ? "append" : "replace";
-      startUpdateWorker(filePaths, { mode });
+      startUpdateWorker(filePaths, { mode, username: req.user.username });
       res.json({ started: true, message: "Atualização iniciada com sucesso." });
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -480,7 +485,7 @@ function createApp(options = {}) {
       }
 
       const mode = req.body?.mode === "append" ? "append" : "replace";
-      startUpdateWorker(inboxFiles, { mode });
+      startUpdateWorker(inboxFiles, { mode, username: req.user.username });
       res.json({ started: true, message: "Atualização dos arquivos da pasta inbox iniciada." });
     } catch (err) {
       res.status(400).json({ error: err.message });

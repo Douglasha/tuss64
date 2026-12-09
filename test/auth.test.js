@@ -170,6 +170,9 @@ describe("HTTP Auth & API Integration Tests", () => {
     const adminUsersAsUser = await fetch(`${baseUrl}/api/admin/users`, { headers: { Cookie: userCookie } });
     assert.equal(adminUsersAsUser.status, 403);
 
+    const historyAsUser = await fetch(`${baseUrl}/api/admin/history`, { headers: { Cookie: userCookie } });
+    assert.equal(historyAsUser.status, 403);
+
     // Login como admin
     const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: "POST",
@@ -183,5 +186,10 @@ describe("HTTP Auth & API Integration Tests", () => {
     assert.equal(adminUsersRes.status, 200);
     const adminUsersJson = await adminUsersRes.json();
     assert.equal(adminUsersJson.users.length, 2);
+
+    const historyAsAdmin = await fetch(`${baseUrl}/api/admin/history`, { headers: { Cookie: adminCookie } });
+    assert.equal(historyAsAdmin.status, 200);
+    const historyJson = await historyAsAdmin.json();
+    assert.ok(Array.isArray(historyJson.history));
   });
 });

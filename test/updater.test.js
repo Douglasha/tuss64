@@ -142,4 +142,34 @@ describe("Updater TXT & XLSX Tests", () => {
     const batch = search.searchBatch(dbPath, "19000000, 19501499");
     assert.equal(batch.foundCodes, 2);
   });
+
+  it("supports append mode without overwriting existing rows of the same table", async () => {
+    const part1Path = path.join(tmpDir, "Tab_19_1.txt");
+    const part2Path = path.join(tmpDir, "Tab_19_2.txt");
+
+    fs.writeFileSync(
+      part1Path,
+      "Terminologia\tCódigo TUSS\tForma de envio\tCódigo do grupo\tDescrição do grupo\tData de início de vigência\tData de fim de vigência\tData de fim de implantação\n" +
+        "19\t19000001\tIndividualizado\t01\tProcedimento Alfa\t01/01/2025\t\t\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      part2Path,
+      "Terminologia\tCódigo TUSS\tForma de envio\tCódigo do grupo\tDescrição do grupo\tData de início de vigência\tData de fim de vigência\tData de fim de implantação\n" +
+        "19\t19000002\tConsolidado\t02\tProcedimento Beta\t01/01/2025\t\t\n",
+      "utf8"
+    );
+
+    await updater.updateDatabaseTables(dbPath, [part1Path], null, { mode: "replace" });
+    await updater.updateDatabaseTables(dbPath, [part2Path], null, { mode: "append" });
+
+    const status = updater.getDatabaseStatus(dbPath);
+    assert.equal(status.tables["19"].count, 2);
+    assert.equal(status.tables["19"].files, "Tab_19_1.txt, Tab_19_2.txt");
+
+    const foundAlfa = search.searchRows(dbPath, { q: "alfa" });
+    const foundBeta = search.searchRows(dbPath, { q: "beta" });
+    assert.equal(foundAlfa.count, 1);
+    assert.equal(foundBeta.count, 1);
+  });
 });

@@ -39,6 +39,8 @@ const dropzone = document.querySelector("#dropzone");
 const fileInput = document.querySelector("#fileInput");
 const stagedList = document.querySelector("#stagedList");
 const stagedItems = document.querySelector("#stagedItems");
+const tab19Warning = document.querySelector("#tab19Warning");
+const importMode = document.querySelector("#importMode");
 const applyUpdateBtn = document.querySelector("#applyUpdateBtn");
 const progressSection = document.querySelector("#progressSection");
 const progressBar = document.querySelector("#progressBar");
@@ -610,6 +612,10 @@ function openModal() {
   manageModal.setAttribute("aria-hidden", "false");
   refreshStatus();
   modalAlert.hidden = true;
+  if (!stagedFiles.length) {
+    importMode.value = "replace";
+  }
+  updateTab19Warning();
 }
 
 function closeModal() {
@@ -682,9 +688,17 @@ async function handleFilesSelected(fileList) {
   renderStagedList();
 }
 
+function updateTab19Warning() {
+  const tab19Count = stagedFiles.filter((f) => String(f.table_no) === "19").length;
+  tab19Warning.hidden = !(tab19Count === 1 && importMode.value === "replace");
+}
+
+importMode.addEventListener("change", updateTab19Warning);
+
 function renderStagedList() {
   if (!stagedFiles.length) {
     stagedList.hidden = true;
+    tab19Warning.hidden = true;
     applyUpdateBtn.disabled = true;
     return;
   }
@@ -710,6 +724,7 @@ function renderStagedList() {
     stagedItems.appendChild(row);
   });
 
+  updateTab19Warning();
   applyUpdateBtn.disabled = false;
 }
 
@@ -748,7 +763,10 @@ applyUpdateBtn.addEventListener("click", async () => {
 
   const hasInbox = stagedFiles.some((f) => f.from_inbox);
   const endpoint = hasInbox ? "/api/admin/process-inbox" : "/api/admin/process";
-  const payload = hasInbox ? {} : { files: stagedFiles.map((f) => f.filename) };
+  const selectedMode = importMode.value === "append" ? "append" : "replace";
+  const payload = hasInbox
+    ? { mode: selectedMode }
+    : { files: stagedFiles.map((f) => f.filename), mode: selectedMode };
 
   try {
     const res = await apiFetch(endpoint, {
@@ -781,6 +799,7 @@ applyUpdateBtn.addEventListener("click", async () => {
           applyUpdateBtn.disabled = false;
           modalCloseBtn.disabled = false;
           stagedFiles = [];
+          importMode.value = "replace";
           renderStagedList();
           setAlertBox(modalAlert, "success", "Tabelas atualizadas com sucesso! A base já está ativa.");
           refreshStatus();

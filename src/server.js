@@ -99,13 +99,18 @@ function createApp(options = {}) {
     updateState.result = result;
   }
 
-  function startUpdateWorker(filePaths) {
+  function startUpdateWorker(filePaths, options = {}) {
     setUpdateState({ running: true, progress: 0.05, message: "Iniciando processo de atualização..." });
     setImmediate(async () => {
       try {
-        const res = await updater.updateDatabaseTables(dbPath, filePaths, (msg, pct) => {
-          setUpdateState({ running: true, progress: pct, message: msg });
-        });
+        const res = await updater.updateDatabaseTables(
+          dbPath,
+          filePaths,
+          (msg, pct) => {
+            setUpdateState({ running: true, progress: pct, message: msg });
+          },
+          options
+        );
         updater.cleanFiles(filePaths);
         setUpdateState({
           running: false,
@@ -450,14 +455,15 @@ function createApp(options = {}) {
         throw new Error("Nenhum arquivo encontrado para processamento.");
       }
 
-      startUpdateWorker(filePaths);
+      const mode = req.body?.mode === "append" ? "append" : "replace";
+      startUpdateWorker(filePaths, { mode });
       res.json({ started: true, message: "Atualização iniciada com sucesso." });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
   });
 
-  app.post("/api/admin/process-inbox", requireAdmin, (_req, res) => {
+  app.post("/api/admin/process-inbox", requireAdmin, (req, res) => {
     if (updateState.running) {
       res.status(409).json({ error: "Já existe uma atualização em andamento." });
       return;
@@ -473,7 +479,8 @@ function createApp(options = {}) {
         throw new Error("Nenhum arquivo .txt ou .xlsx encontrado em data/inbox/.");
       }
 
-      startUpdateWorker(inboxFiles);
+      const mode = req.body?.mode === "append" ? "append" : "replace";
+      startUpdateWorker(inboxFiles, { mode });
       res.json({ started: true, message: "Atualização dos arquivos da pasta inbox iniciada." });
     } catch (err) {
       res.status(400).json({ error: err.message });

@@ -175,9 +175,21 @@
           <button type="button" id="checkInboxBtn" class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 transition cursor-pointer">Verificar pasta inbox</button>
         </div>
 
-        <div id="stagedList" hidden class="rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <div class="text-xs font-bold text-slate-800 mb-2">Arquivos identificados e prontos para aplicar:</div>
+        <div id="stagedList" hidden class="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+          <div class="text-xs font-bold text-slate-800">Arquivos identificados e prontos para aplicar:</div>
           <div id="stagedItems" class="space-y-1.5"></div>
+
+          <div id="tab19Warning" hidden class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            ⚠️ <strong>Atenção (Tabela 19):</strong> há apenas <strong>1 arquivo</strong> da Tabela 19 na fila. Como a Tabela 19 da ANS costuma vir dividida em 2 partes, adicione ambos antes de atualizar — ou selecione <strong>Anexar aos registros existentes</strong> abaixo se já tiver carregado a 1ª parte.
+          </div>
+
+          <div class="pt-1 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <label for="importMode" class="text-xs font-semibold text-slate-700">Modo de importação:</label>
+            <select id="importMode" class="w-full sm:w-auto rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none">
+              <option value="replace">Substituir tabela completa (padrão)</option>
+              <option value="append">Anexar aos registros existentes (não apaga os dados atuais)</option>
+            </select>
+          </div>
         </div>
 
         <div id="progressSection" hidden class="space-y-1.5">

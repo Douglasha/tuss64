@@ -854,8 +854,9 @@ function cleanFiles(filePaths) {
   }
 }
 
-async function updateDatabaseTables(dbPath, filePaths, progressCb = null) {
+async function updateDatabaseTables(dbPath, filePaths, progressCb = null, options = {}) {
   initDatabase(dbPath);
+  const mode = options && options.mode === "append" ? "append" : "replace";
 
   if (progressCb) progressCb("Inspecionando arquivos enviados...", 0.05);
 
@@ -891,27 +892,42 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null) {
         start_date, end_date, implant_end_date, search_text
       ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const indexFtsStmt = db.prepare(
+    const indexFtsAllStmt = db.prepare(
       "insert into rows_fts(rowid, search_text) select id, search_text from rows where table_no = ?"
     );
+    const indexFtsNewStmt = db.prepare(
+      "insert into rows_fts(rowid, search_text) select id, search_text from rows where table_no = ? and id > ?"
+    );
+    const getMaxIdStmt = db.prepare("select coalesce(max(id), 0) as max_id from rows");
+    const getTableCountStmt = db.prepare("select count(*) as cnt from rows where table_no = ?");
+    const getMetaStmt = db.prepare("select value from meta where key = ?");
     const upsertMetaStmt = db.prepare("insert or replace into meta (key, value) values (?, ?)");
 
     let tableIdx = 0;
     for (const [tableNo, fileInfos] of filesByTable.entries()) {
       const tableName = TABLE_NAMES[tableNo];
-      const filenamesStr = fileInfos.map((i) => i.file_name).join(", ");
+      const newFilenames = fileInfos.map((i) => i.file_name);
       const tableSpan = 0.9 / totalTables;
       const basePct = 0.05 + tableIdx * tableSpan;
 
       if (progressCb) {
-        progressCb(`Removendo registros antigos da Tabela ${tableNo} (${tableName})...`, basePct);
+        const startMsg =
+          mode === "append"
+            ? `Preparando anexação na Tabela ${tableNo} (${tableName})...`
+            : `Removendo registros antigos da Tabela ${tableNo} (${tableName})...`;
+        progressCb(startMsg, basePct);
       }
       await new Promise((resolve) => setImmediate(resolve));
 
       db.exec("BEGIN");
       try {
-        deleteFtsStmt.run(tableNo);
-        deleteRowsStmt.run(tableNo);
+        let prevMaxId = 0;
+        if (mode === "append") {
+          prevMaxId = Number(getMaxIdStmt.get().max_id);
+        } else {
+          deleteFtsStmt.run(tableNo);
+          deleteRowsStmt.run(tableNo);
+        }
 
         let insertedCount = 0;
         for (let fileIdx = 0; fileIdx < fileInfos.length; fileIdx += 1) {
@@ -947,18 +963,41 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null) {
         }
         await new Promise((resolve) => setImmediate(resolve));
 
-        indexFtsStmt.run(tableNo);
+        if (mode === "append") {
+          indexFtsNewStmt.run(tableNo, prevMaxId);
+        } else {
+          indexFtsAllStmt.run(tableNo);
+        }
+
+        const totalTableCount =
+          mode === "append" ? Number(getTableCountStmt.get(tableNo).cnt) : insertedCount;
+
+        let filenamesStr = newFilenames.join(", ");
+        if (mode === "append") {
+          const existingMeta = getMetaStmt.get(`table_${tableNo}_files`);
+          if (existingMeta && existingMeta.value) {
+            const combined = Array.from(
+              new Set([
+                ...existingMeta.value.split(",").map((s) => s.trim()).filter(Boolean),
+                ...newFilenames,
+              ])
+            );
+            filenamesStr = combined.join(", ");
+          }
+        }
 
         upsertMetaStmt.run(`table_${tableNo}_updated_at`, timestamp);
         upsertMetaStmt.run(`table_${tableNo}_files`, filenamesStr);
-        upsertMetaStmt.run(`table_${tableNo}_count`, String(insertedCount));
+        upsertMetaStmt.run(`table_${tableNo}_count`, String(totalTableCount));
         upsertMetaStmt.run("last_updated_at", timestamp);
 
         db.exec("COMMIT");
 
         results[tableNo] = {
           name: tableName,
-          count: insertedCount,
+          count: totalTableCount,
+          inserted: insertedCount,
+          mode,
           files: filenamesStr,
           updated_at: timestamp,
         };
@@ -977,6 +1016,7 @@ async function updateDatabaseTables(dbPath, filePaths, progressCb = null) {
 
   return {
     success: true,
+    mode,
     updated_tables: results,
     last_update: timestamp,
   };
